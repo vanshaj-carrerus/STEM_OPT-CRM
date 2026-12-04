@@ -37,7 +37,7 @@ import type { QueueFilter, ReviewInput, UploadMeta } from "./schema";
 /** User-facing failure with an HTTP-ish status. Routes map it to a JSON error, actions to form state. */
 export class DocumentError extends Error {
   constructor(
-    public status: 400 | 403 | 404 | 409 | 413 | 422,
+    public status: 400 | 403 | 404 | 409 | 410 | 413 | 422,
     message: string,
   ) {
     super(message);
@@ -57,6 +57,8 @@ const canSeeRestricted = (actor: Actor) => can(actor, "sensitive.tax.view");
 
 /** Serializable document row. Never carries the storage object key. */
 export interface DocumentView {
+  /** The file was disposed of under the retention policy; only this metadata tombstone remains. */
+  purged?: boolean;
   id: string;
   candidateId: string;
   groupId: string;
@@ -106,7 +108,8 @@ export function toDocumentView(d: IDocument): DocumentView {
     reviewedAt: d.reviewedAt ? new Date(d.reviewedAt).toISOString() : null,
     reviewNote: d.reviewNote,
     restricted: d.restricted,
-    previewable: canPreviewInline(d.contentType),
+    previewable: !d.purgedAt && canPreviewInline(d.contentType),
+    purged: !!d.purgedAt,
     uploadedBy: d.uploadedBy,
     uploadedAt: new Date(d.createdAt).toISOString(),
   };
@@ -338,6 +341,7 @@ async function loadAccessibleDocument(actor: SessionUser, documentId: string): P
   if (!doc) throw NOT_FOUND();
   if (!(await loadCandidateFor(actor, doc.candidateId))) throw NOT_FOUND();
   if ((doc.restricted || isRestrictedType(doc.type)) && !canSeeRestricted(actor)) throw NOT_FOUND();
+  if (doc.purgedAt) throw new DocumentError(410, "This file was disposed of under the retention policy and is no longer available.");
   return doc;
 }
 
@@ -383,6 +387,15 @@ export interface QueueRow {
 
 type Slim = Pick<IDocument, "_id" | "candidateId" | "type" | "verification" | "expiryDate" | "isLatest" | "fileName" | "version" | "createdAt">;
 
+/** Dashboard filters for the document widgets/queue: candidate set (owner/employer/authorization) + upload-date range. */
+export interface DocScopeFilter {
+  /** null/undefined = no candidate-level filter. */
+  candidateIds?: string[] | null;
+  /** Inclusive date-only bounds on the upload date; do not apply to "missing" gaps (a state, not a dated event). */
+  from?: string;
+  to?: string;
+}
+
 interface Analysis {
   today: DateOnly;
   docRows: QueueRow[]; // one per latest document
@@ -390,12 +403,16 @@ interface Analysis {
 }
 
 /** Loads the actor's candidate scope + latest documents once and classifies everything. Empty without documents.view. */
-async function analyse(actor: Actor & { timezone?: string }): Promise<Analysis> {
+async function analyse(actor: Actor & { timezone?: string }, f: DocScopeFilter = {}): Promise<Analysis> {
   const today = todayIn(actor.timezone ?? DEFAULT_TZ);
   const empty = { today, docRows: [], missingRows: [] };
   if (!can(actor, "documents.view") || !can(actor, "candidates.view")) return empty;
   await connectDb();
-  const cands = await Candidate.find({ ...candidateScopeFilter(actor), stage: { $nin: INACTIVE_STAGES } })
+  const cands = await Candidate.find({
+    ...candidateScopeFilter(actor),
+    stage: { $nin: INACTIVE_STAGES },
+    ...(f.candidateIds ? { _id: { $in: f.candidateIds } } : {}),
+  })
     .select("candidateCode legalName authType")
     .lean<ICandidate[]>();
   if (!cands.length) return empty;
@@ -403,12 +420,17 @@ async function analyse(actor: Actor & { timezone?: string }): Promise<Analysis> 
   const docs = await DocumentModel.find({
     candidateId: { $in: [...byId.keys()] },
     isLatest: true,
+    purgedAt: null, // a disposed file can no longer satisfy a checklist item
     ...(canSeeRestricted(actor) ? {} : { restricted: { $ne: true }, type: { $nin: RESTRICTED_TYPES } }),
   })
     .select("candidateId type verification expiryDate isLatest fileName version createdAt")
     .lean<Slim[]>();
 
-  const docRows: QueueRow[] = docs.map((d) => {
+  const inUploadRange = (d: Slim) => {
+    const day = new Date(d.createdAt).toISOString().slice(0, 10);
+    return (!f.from || day >= f.from) && (!f.to || day <= f.to);
+  };
+  const docRows: QueueRow[] = docs.filter(inUploadRange).map((d) => {
     const c = byId.get(d.candidateId)!;
     return {
       key: d._id,
@@ -473,8 +495,8 @@ export interface DocumentStats {
 }
 
 /** Counts for dashboard/reports, scoped to candidates the actor may access (zeros without documents.view). */
-export async function documentStats(actor: Actor & { timezone?: string }): Promise<DocumentStats> {
-  const { today, docRows, missingRows } = await analyse(actor);
+export async function documentStats(actor: Actor & { timezone?: string }, f: DocScopeFilter = {}): Promise<DocumentStats> {
+  const { today, docRows, missingRows } = await analyse(actor, f);
   return {
     missing: missingRows.filter((r) => r.status === "not_uploaded").length,
     expired: docRows.filter((r) => r.status === "expired").length,
@@ -508,9 +530,9 @@ export interface QueueResult {
 /** Cross-candidate review queue for the Documents screen. Scoped to the actor's record-level access. */
 export async function listDocumentQueue(
   actor: Actor & { timezone?: string },
-  q: { filter: QueueFilter; withinDays?: number; q?: string; page?: number; pageSize?: number },
+  q: { filter: QueueFilter; withinDays?: number; q?: string; page?: number; pageSize?: number } & DocScopeFilter,
 ): Promise<QueueResult> {
-  const { today, docRows, missingRows } = await analyse(actor);
+  const { today, docRows, missingRows } = await analyse(actor, q);
   const within = q.withinDays ?? 30;
   const pick: Record<QueueFilter, QueueRow[]> = {
     awaiting: docRows.filter((r) => r.status === "pending_review").sort((a, b) => (a.uploadedAt ?? "").localeCompare(b.uploadedAt ?? "")),
@@ -527,4 +549,95 @@ export async function listDocumentQueue(
   const pageSize = Math.min(100, q.pageSize ?? 50);
   const page = Math.max(1, q.page ?? 1);
   return { rows: all.slice((page - 1) * pageSize, page * pageSize), total: all.length, counts, page, pageSize };
+}
+
+/* ---------------------- manual correction of document details ---------------------- */
+
+export interface DocumentDetailsInput {
+  /** Why the details are being corrected (required — it is part of the history). */
+  reason: string;
+  title?: string;
+  issueDate?: string;
+  expiryDate?: string;
+  /** Explicitly remove the expiry date (an empty field means "leave unchanged"). */
+  clearExpiry?: boolean;
+  employerId?: string;
+  /** Re-classify a mis-filed document (not into or out of the restricted payroll/tax types). */
+  type?: string;
+}
+
+/**
+ * Fix a document's details by hand WITHOUT re-uploading the file (a wrong expiry date, a mis-typed title, a document filed
+ * under the wrong type). Applies to the whole logical document (all versions share type/title/employer). Re-classifying
+ * a verified document sends it back to review, because it would otherwise satisfy a checklist item nobody verified it for.
+ * Every change is audited with before/after and the reason.
+ */
+export async function updateDocumentDetails(actor: SessionUser, documentId: string, input: DocumentDetailsInput) {
+  if (!can(actor, "documents.upload") && !can(actor, "documents.verify")) throw new DocumentError(403, "You do not have permission to edit documents.");
+  const reason = (input.reason ?? "").trim();
+  if (reason.length < 5) throw new DocumentError(422, "Say why you are changing this (at least 5 characters).");
+  const doc = await loadAccessibleDocument(actor, documentId);
+  if (doc.purgedAt) throw new DocumentError(410, "This file was disposed of; its record can no longer be edited.");
+
+  const dateOk = (v?: string) => !v || /^\d{4}-\d{2}-\d{2}$/.test(v);
+  if (!dateOk(input.issueDate) || !dateOk(input.expiryDate)) throw new DocumentError(422, "Use valid dates (YYYY-MM-DD).");
+  const issue = input.issueDate || doc.issueDate;
+  const expiry = input.clearExpiry ? undefined : input.expiryDate || doc.expiryDate;
+  if (issue && expiry && expiry < issue) throw new DocumentError(422, "Expiry must be on or after the issue date.");
+
+  const set: Record<string, unknown> = {};
+  const changes: Record<string, { from: string | null; to: string | null }> = {};
+  const note = (k: string, from: unknown, to: unknown) => (changes[k] = { from: from == null || from === "" ? null : String(from), to: to == null || to === "" ? null : String(to) });
+
+  if (input.title !== undefined && input.title.trim() !== (doc.title ?? "")) {
+    if (input.title.trim().length > 120) throw new DocumentError(422, "Title is too long.");
+    set.title = input.title.trim();
+    note("title", doc.title, set.title);
+  }
+  if (input.issueDate && input.issueDate !== doc.issueDate) {
+    set.issueDate = input.issueDate;
+    note("issueDate", doc.issueDate, input.issueDate);
+  }
+  if (input.clearExpiry ? !!doc.expiryDate : !!input.expiryDate && input.expiryDate !== doc.expiryDate) {
+    set.expiryDate = input.clearExpiry ? undefined : input.expiryDate;
+    note("expiryDate", doc.expiryDate, input.clearExpiry ? null : input.expiryDate);
+  }
+  if (input.employerId && input.employerId !== (doc.employerId ?? "")) {
+    if (!(await Employer.exists({ _id: input.employerId }))) throw new DocumentError(422, "Unknown employer.");
+    set.employerId = input.employerId;
+    note("employerId", doc.employerId, input.employerId);
+  }
+  let reclassified = false;
+  if (input.type && input.type !== doc.type) {
+    const def = DOCUMENT_TYPE_MAP[input.type];
+    if (!def) throw new DocumentError(422, "Unknown document type.");
+    if (isRestrictedType(input.type) || isRestrictedType(doc.type)) throw new DocumentError(422, "Payroll / tax documents cannot be re-classified into or out of the restricted types. Upload it again under the right type.");
+    set.type = input.type;
+    set.category = def.category;
+    note("type", doc.type, input.type);
+    reclassified = true;
+  }
+  if (!Object.keys(changes).length) throw new DocumentError(422, "Nothing was changed.");
+
+  await connectDb();
+  const unset = input.clearExpiry && "expiryDate" in set ? { $unset: { expiryDate: 1 } } : {};
+  if ("expiryDate" in set && set.expiryDate === undefined) delete set.expiryDate;
+  // title / type / employer belong to the logical document; the dates belong to this version
+  const groupWide = ["title", "employerId", "type", "category"].filter((k) => k in set);
+  const groupSet = Object.fromEntries(groupWide.map((k) => [k, set[k]]));
+  const versionSet = Object.fromEntries(Object.entries(set).filter(([k]) => !groupWide.includes(k)));
+  if (Object.keys(groupSet).length) await DocumentModel.updateMany({ groupId: doc.groupId, candidateId: doc.candidateId }, { $set: groupSet });
+  if (Object.keys(versionSet).length || Object.keys(unset).length) await DocumentModel.updateOne({ _id: doc._id }, { ...(Object.keys(versionSet).length ? { $set: versionSet } : {}), ...unset });
+  let reset = false;
+  if (reclassified) {
+    const r = await DocumentModel.updateMany({ groupId: doc.groupId, candidateId: doc.candidateId, verification: "verified" }, { $set: { verification: "pending_review", reviewerId: null, reviewedAt: null } });
+    reset = r.modifiedCount > 0;
+  }
+  await audit({
+    actor, action: "update", entityType: "document", entityId: doc._id, candidateId: doc.candidateId,
+    summary: `Corrected document details (${Object.keys(changes).join(", ")}) on ${DOCUMENT_TYPE_MAP[doc.type]?.label ?? doc.type} v${doc.version}${reset ? " — sent back to review" : ""}`,
+    reason, before: Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, v.from])), after: Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, v.to])),
+  });
+  await regenerateComplianceSchedule({ actor, candidateId: doc.candidateId }); // evidence/expiry may change milestones and risk flags
+  return toDocumentView((await DocumentModel.findById(doc._id).lean<IDocument>())!);
 }

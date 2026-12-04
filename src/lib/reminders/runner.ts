@@ -1,4 +1,5 @@
 import { connectDb } from "@/lib/db/connect";
+import { Setting } from "@/lib/db/models/misc";
 import { env } from "@/lib/env";
 import { sendMail } from "@/lib/mail";
 import { getSetting } from "@/lib/settings";
@@ -55,10 +56,31 @@ let inFlight: Promise<RunSummary> | null = null;
 /** Single entry point for the worker, the cron route and tests. Overlapping calls in one process share one run. */
 export function runDailyJob(opts: RunOptions = {}): Promise<RunSummary> {
   if (inFlight) return inFlight;
-  inFlight = run(opts).finally(() => {
-    inFlight = null;
-  });
+  inFlight = run(opts)
+    .then(
+      async (summary) => {
+        await recordRun({ ok: true, summary });
+        return summary;
+      },
+      async (e) => {
+        await recordRun({ ok: false, error: errMsg(e) });
+        throw e;
+      },
+    )
+    .finally(() => {
+      inFlight = null;
+    });
   return inFlight;
+}
+
+/** Remember the last run so Admin → Integration health can show whether the scheduler is actually firing. Never throws. */
+export const LAST_RUN_KEY = "system.lastDailyRun";
+async function recordRun(v: { ok: boolean; summary?: RunSummary; error?: string }) {
+  try {
+    await Setting.updateOne({ _id: LAST_RUN_KEY }, { $set: { value: { at: new Date().toISOString(), ...v } } }, { upsert: true });
+  } catch {
+    /* health bookkeeping must never fail the job */
+  }
 }
 
 async function run(opts: RunOptions): Promise<RunSummary> {

@@ -48,6 +48,9 @@ async function requestMeta() {
 
 /** Write one immutable audit event. Never throws into the caller's business flow for read-logging failures. */
 export async function audit(input: AuditInput): Promise<void> {
+  // Plain page views are deliberately NOT recorded (they would grow the database without adding accountability).
+  // Only changes (create / update / delete / status change / approve …) and the sensitive actions below are kept.
+  if (input.action === "read") return;
   await connectDb();
   const meta = await requestMeta();
   await AuditEvent.create({

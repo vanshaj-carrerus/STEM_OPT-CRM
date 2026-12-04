@@ -2,16 +2,12 @@ import { connectDb } from "@/lib/db/connect";
 import { Candidate } from "@/lib/db/models/candidate";
 import { can, candidateScopeFilter, type Actor } from "@/lib/rbac/can";
 import { addDays, type DateOnly } from "@/lib/compliance/dates";
+import { candidateFilterConditions, type DashboardFilters } from "./filters";
 
 /**
  * Candidate KPI counts for the dashboard. Every count uses the same record-level scope as the candidate list
  * (`candidateScopeFilter`) and the same filter builder, so each tile equals the count of its linked, filtered list (AC-18).
  */
-export interface DashboardFilters {
-  ownerId?: string; // user id or "unassigned"
-  authType?: string; // CPT | OPT | STEM_OPT
-}
-
 const ACTIVE = ["new", "onboarding", "active", "on_hold"];
 
 export interface CandidateKpis {
@@ -26,10 +22,7 @@ export interface CandidateKpis {
 }
 
 function base(actor: Actor, f: DashboardFilters): Record<string, unknown>[] {
-  const and: Record<string, unknown>[] = [candidateScopeFilter(actor)];
-  if (f.ownerId) and.push({ ownerId: f.ownerId === "unassigned" ? null : f.ownerId });
-  if (f.authType && can(actor, "immigration.view")) and.push({ authType: f.authType });
-  return and;
+  return [candidateScopeFilter(actor), ...candidateFilterConditions(f)];
 }
 
 export async function candidateKpis(actor: Actor, today: DateOnly, f: DashboardFilters = {}): Promise<CandidateKpis> {

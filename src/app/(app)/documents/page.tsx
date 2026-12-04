@@ -2,10 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { requirePage } from "@/lib/auth/guard";
 import { can } from "@/lib/rbac/can";
-import { audit } from "@/lib/audit";
 import { formatDate } from "@/lib/compliance/dates";
 import { QUEUE_FILTERS, type QueueFilter } from "@/lib/documents/schema";
 import { listDocumentQueue } from "@/lib/documents/service";
+import { resolveFilteredCandidateIds, sanitizeDashboardFilters } from "@/lib/dashboard/filters";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -33,13 +33,14 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
   const withinDays = [30, 60, 90].includes(Number(sp.within)) ? Number(sp.within) : 30;
   const page = Math.max(1, Number(sp.page) || 1);
 
-  const { rows, total, counts, pageSize } = await listDocumentQueue(user, { filter, withinDays, q: sp.q, page });
-  await audit({ actor: user, action: "read", entityType: "document", summary: `Viewed document queue (${filter})` });
+  const df = sanitizeDashboardFilters(user, sp);
+  const candidateIds = await resolveFilteredCandidateIds(user, df);
+  const { rows, total, counts, pageSize } = await listDocumentQueue(user, { filter, withinDays, q: sp.q, page, candidateIds, from: df.from, to: df.to });
 
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const qs = (over: Record<string, string>) => {
     const p = new URLSearchParams();
-    const merged: SP = { filter, within: String(withinDays), q: sp.q, ...over };
+    const merged: SP = { filter, within: String(withinDays), q: sp.q, ownerId: df.ownerId, employerId: df.employerId, authType: df.authType, from: df.from, to: df.to, ...over };
     for (const [k, v] of Object.entries(merged)) if (v) p.set(k, v);
     return `/documents?${p.toString()}`;
   };

@@ -4,7 +4,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { formatDate } from "@/lib/compliance/dates";
 import type { ImmigrationOverview } from "@/lib/immigration/overview";
 import { deleteUnemploymentAction, verifyUnemploymentAction } from "./actions";
-import { UnemploymentDialog } from "./dialogs";
+import { EditUnemploymentDialog, UnemploymentDialog } from "./dialogs";
 import { ActionButton } from "./form-dialog";
 
 export function UnemploymentCard({
@@ -49,6 +49,7 @@ export function UnemploymentCard({
                   {canVerify && !u.verified && (
                     <ActionButton variant="secondary" action={verifyUnemploymentAction.bind(null, candidateId, u.id)}>Verify</ActionButton>
                   )}
+                  {canEdit && <EditUnemploymentDialog candidateId={candidateId} period={{ id: u.id, startDate: u.startDate, endDate: u.endDate, notes: u.notes }} />}
                   {canEdit && (
                     <ActionButton variant="ghost" confirm="Delete this unemployment period?" action={deleteUnemploymentAction.bind(null, candidateId, u.id)}>Delete</ActionButton>
                   )}

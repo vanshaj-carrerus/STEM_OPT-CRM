@@ -1,6 +1,5 @@
 import { notFound } from "next/navigation";
 import { loadCandidateFor, requirePage } from "@/lib/auth/guard";
-import { audit } from "@/lib/audit";
 import { can } from "@/lib/rbac/can";
 import { toCandidateView } from "@/lib/candidates/service";
 import { todayFor } from "@/lib/immigration/calendar";
@@ -24,7 +23,6 @@ export async function CandidateImmigrationTab({ candidateId }: CandidateTabProps
   const view = toCandidateView(user, candidate);
   const canEdit = can(user, "immigration.edit");
   const canVerify = can(user, "immigration.verify");
-  await audit({ actor: user, action: "read", entityType: "immigration", entityId: candidateId, candidateId, summary: "Viewed immigration record" });
 
   return (
     <div className="grid gap-5 lg:grid-cols-3">

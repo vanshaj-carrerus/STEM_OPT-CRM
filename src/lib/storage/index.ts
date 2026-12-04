@@ -1,7 +1,8 @@
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import { env } from "@/lib/env";
+import { connectDb } from "@/lib/db/connect";
 import { hmacHex, safeEqualHex } from "@/lib/crypto/keys";
 
 /**
@@ -12,6 +13,8 @@ import { hmacHex, safeEqualHex } from "@/lib/crypto/keys";
 export interface StorageAdapter {
   put(key: string, data: Buffer): Promise<void>;
   get(key: string): Promise<Buffer>;
+  /** Permanently remove the stored object (retention disposition only). Missing objects are not an error. */
+  delete(key: string): Promise<void>;
 }
 
 const MAGIC = Buffer.from("CRM1");
@@ -29,31 +32,90 @@ function fileKey(salt: Buffer): Buffer {
   return Buffer.from(hkdfSync("sha256", env().APP_SECRET, salt, "document-file-key", 32));
 }
 
+/** AES-256-GCM with a per-file derived key. Shared by every driver, so files are encrypted before they leave the app. */
+function encryptFile(data: Buffer): Buffer {
+  const salt = randomBytes(16);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", fileKey(salt), iv);
+  const enc = Buffer.concat([cipher.update(data), cipher.final()]);
+  return Buffer.concat([MAGIC, salt, iv, cipher.getAuthTag(), enc]);
+}
+
+function decryptFile(buf: Buffer): Buffer {
+  if (!buf.subarray(0, 4).equals(MAGIC)) throw new Error("Corrupt or unsupported stored file");
+  const salt = buf.subarray(4, 20);
+  const iv = buf.subarray(20, 32);
+  const tag = buf.subarray(32, 48);
+  const decipher = createDecipheriv("aes-256-gcm", fileKey(salt), iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(buf.subarray(48)), decipher.final()]);
+}
+
 export class LocalEncryptedStorage implements StorageAdapter {
   async put(key: string, data: Buffer) {
     const path = safePath(key);
-    const salt = randomBytes(16);
-    const iv = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", fileKey(salt), iv);
-    const enc = Buffer.concat([cipher.update(data), cipher.final()]);
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, Buffer.concat([MAGIC, salt, iv, cipher.getAuthTag(), enc]), { flag: "wx" }); // never overwrite
+    await writeFile(path, encryptFile(data), { flag: "wx" }); // never overwrite
   }
   async get(key: string) {
-    const buf = await readFile(safePath(key));
-    if (!buf.subarray(0, 4).equals(MAGIC)) throw new Error("Corrupt or unsupported stored file");
-    const salt = buf.subarray(4, 20);
-    const iv = buf.subarray(20, 32);
-    const tag = buf.subarray(32, 48);
-    const decipher = createDecipheriv("aes-256-gcm", fileKey(salt), iv);
-    decipher.setAuthTag(tag);
-    return Buffer.concat([decipher.update(buf.subarray(48)), decipher.final()]);
+    return decryptFile(await readFile(safePath(key)));
   }
+  async delete(key: string) {
+    try {
+      await unlink(safePath(key));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    }
+  }
+}
+
+/**
+ * Encrypted files stored in MongoDB GridFS (the same Atlas cluster). Needed on serverless hosts such as Vercel, where the
+ * local disk is read-only/ephemeral. The bytes are already AES-256-GCM encrypted by the app, so the database only ever
+ * holds ciphertext. Swap for S3/Blob + SSE-KMS later by implementing StorageAdapter; callers do not change.
+ */
+export class MongoGridFsStorage implements StorageAdapter {
+  private async bucket() {
+    const m = await connectDb();
+    return new m.mongo.GridFSBucket(m.connection.db!, { bucketName: "document_files" });
+  }
+  async put(key: string, data: Buffer) {
+    if (!KEY_RE.test(key) || key.includes("..") || key.includes("//")) throw new Error("Invalid storage key");
+    const bucket = await this.bucket();
+    if ((await bucket.find({ filename: key }).limit(1).toArray()).length) throw new Error("Storage key already exists"); // never overwrite
+    await new Promise<void>((resolveWrite, reject) => {
+      const up = bucket.openUploadStream(key);
+      up.once("error", reject);
+      up.once("finish", () => resolveWrite());
+      up.end(encryptFile(data));
+    });
+  }
+  async get(key: string) {
+    const bucket = await this.bucket();
+    const chunks: Buffer[] = [];
+    try {
+      for await (const c of bucket.openDownloadStreamByName(key)) chunks.push(c as Buffer);
+    } catch (e) {
+      throw new Error(`Stored file not found (${(e as Error).message})`);
+    }
+    return decryptFile(Buffer.concat(chunks));
+  }
+  async delete(key: string) {
+    const bucket = await this.bucket();
+    for (const f of await bucket.find({ filename: key }).toArray()) await bucket.delete(f._id);
+  }
+}
+
+/** STORAGE_DRIVER=local|mongo. Default: mongo on Vercel (no persistent disk), local everywhere else. */
+export function storageDriver(): "local" | "mongo" {
+  const d = env().STORAGE_DRIVER;
+  if (d) return d;
+  return process.env.VERCEL ? "mongo" : "local";
 }
 
 let adapter: StorageAdapter | null = null;
 export function storage(): StorageAdapter {
-  return (adapter ??= new LocalEncryptedStorage());
+  return (adapter ??= storageDriver() === "mongo" ? new MongoGridFsStorage() : new LocalEncryptedStorage());
 }
 /** Test/production override (e.g. S3 adapter). */
 export function setStorage(a: StorageAdapter | null) {
@@ -99,7 +161,12 @@ export function verifyDownloadToken(token: string): DownloadClaims | null {
 
 /* ------------------------------ upload checks ------------------------------ */
 
-export const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+/**
+ * Vercel serverless functions reject request bodies over ~4.5 MB, so uploads are capped just under that there.
+ * Elsewhere the limit is 15 MB. (Larger files on Vercel need direct-to-storage uploads — see the hosting checklist.)
+ */
+export const MAX_UPLOAD_BYTES = process.env.VERCEL ? 4 * 1024 * 1024 : 15 * 1024 * 1024;
+export const MAX_UPLOAD_LABEL = `${Math.round(MAX_UPLOAD_BYTES / (1024 * 1024))} MB`;
 
 const SIGNATURES: { ext: string[]; mime: string; test: (b: Buffer) => boolean }[] = [
   { ext: ["pdf"], mime: "application/pdf", test: (b) => b.subarray(0, 5).toString() === "%PDF-" },
@@ -127,7 +194,7 @@ export type Scanner = (data: Buffer, fileName: string) => Promise<ScanResult>;
 export const defaultScanner: Scanner = async (data, fileName) => {
   const engine = "builtin-signature-check";
   if (data.length === 0) return { ok: false, reason: "File is empty.", engine };
-  if (data.length > MAX_UPLOAD_BYTES) return { ok: false, reason: "File exceeds the 15 MB limit.", engine };
+  if (data.length > MAX_UPLOAD_BYTES) return { ok: false, reason: `File exceeds the ${MAX_UPLOAD_LABEL} limit.`, engine };
   const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
   const sig = SIGNATURES.find((s) => s.ext.includes(ext));
   if (!sig) return { ok: false, reason: "Unsupported file type (allowed: PDF, PNG, JPG, DOC, DOCX, XLSX).", engine };

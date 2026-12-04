@@ -3,7 +3,6 @@ import { apiError, route } from "@/lib/api";
 import { loadCandidateFor } from "@/lib/auth/guard";
 import { candidatePatchSchema } from "@/lib/candidates/schema";
 import { toCandidateView, updateCandidate } from "@/lib/candidates/service";
-import { audit } from "@/lib/audit";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +13,6 @@ export const GET = route(async (user, _req: NextRequest, ctx: Ctx) => {
   const { id } = await ctx.params;
   const c = await loadCandidateFor(user, id);
   if (!c) return apiError(404, "Candidate not found");
-  await audit({ actor: user, action: "read", entityType: "candidate", entityId: id, candidateId: id, source: "api", summary: "Viewed candidate via API" });
   return NextResponse.json(toCandidateView(user, c));
 });
 

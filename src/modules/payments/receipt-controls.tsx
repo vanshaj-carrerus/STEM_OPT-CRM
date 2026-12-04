@@ -79,7 +79,7 @@ export function ReceiptUploadForm({ paymentId, wire }: { paymentId: string; wire
           </Select>
         </div>
         <div className="md:col-span-2">
-          <Label htmlFor="file">File (PDF, PNG, JPG, DOCX, XLSX; max 15 MB)</Label>
+          <Label htmlFor="file">File (PDF, PNG, JPG, DOCX, XLSX; the size limit is enforced on upload)</Label>
           <Input id="file" name="file" type="file" required accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xlsx" className="h-auto py-1.5" />
         </div>
       </div>

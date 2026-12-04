@@ -18,6 +18,8 @@ import { ActionForm } from "@/modules/payroll/components/action-form";
 import { BatchStatusBadge, FlagBadges, PayrollNotice } from "@/modules/payroll/components/badges";
 import { RegisterImport } from "@/modules/payroll/components/import-form";
 import { ReconcileForm } from "@/modules/payroll/components/reconcile-form";
+import { EditBatchDetails } from "@/modules/payroll/components/edit-batch-details";
+import { RecordHistory } from "@/modules/shared/record-history";
 import { GustoBanner } from "@/modules/payroll/sections/gusto-banner";
 import {
   approveBatchAction, commitImportAction, correctionBatchAction, evidenceAction, excludeItemAction, markFailedAction, markSubmittedAction,
@@ -55,7 +57,20 @@ export default async function BatchPage({ params }: { params: Promise<{ id: stri
       <PageHeader
         title={`Payroll ${formatDate(b.payPeriod?.start)} – ${formatDate(b.payPeriod?.end)}`}
         description={`Pay date ${formatDate(b.payPeriod?.payDate)}${b.kind === "adjustment" ? " · correction batch" : ""}`}
-        actions={<BatchStatusBadge status={status} reconciliation={recStatus} />}
+        actions={
+          <>
+            {status !== "voided" && (canPrepare || canReconcile || canApprove) && (
+              <EditBatchDetails
+                batch={{
+                  id, status, editable, payPeriod: b.payPeriod as { start: string; end: string; payDate: string }, companyRef: b.companyRef, externalRef: b.externalRef,
+                  payStatementRef: (b as { payStatementRef?: string }).payStatementRef, notes: (b as { notes?: string }).notes, providerEvidenceNote: (b as { providerEvidenceNote?: string }).providerEvidenceNote,
+                  needsReason: !editable || status === "approved",
+                }}
+              />
+            )}
+            <BatchStatusBadge status={status} reconciliation={recStatus} />
+          </>
+        }
       />
       <p className="mb-4 text-xs text-muted-foreground">
         <Link href="/payroll" className="hover:underline">
@@ -442,6 +457,9 @@ export default async function BatchPage({ params }: { params: Promise<{ id: stri
             </ul>
           )}
         </Card>
+      </div>
+      <div className="mt-5">
+        <RecordHistory entityType="payroll_batch" entityId={id} title="Change history (every edit, correction and status change)" />
       </div>
     </>
   );

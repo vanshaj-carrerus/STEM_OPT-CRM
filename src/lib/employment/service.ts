@@ -46,9 +46,6 @@ export async function listEmployment(actor: SessionUser, candidateId: string): P
   ]);
   const name = new Map(employers.map((e) => [e._id, e.legalName]));
   const showPay = canSeePayTerms(actor);
-  if (showPay && records.some((r) => r.payTerms)) {
-    await audit({ actor, action: "read", entityType: "employment_pay_terms", candidateId, summary: "Viewed employment pay terms" });
-  }
   return {
     currentEmployerId: candidate.currentEmployerId,
     employers: employers.map((e) => ({ id: e._id, name: e.legalName })),

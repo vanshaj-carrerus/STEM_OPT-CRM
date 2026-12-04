@@ -6,7 +6,7 @@ import type { PaymentDetail } from "@/lib/payments/queries";
 
 const KIND_LABEL: Record<string, string> = {
   created: "Created",
-  edited: "Edited (draft)",
+  edited: "Edited",
   approval_requested: "Sent for approval",
   approved: "Approval recorded",
   rejected: "Rejected",
@@ -22,6 +22,30 @@ const KIND_LABEL: Record<string, string> = {
   note: "Note",
   webhook: "Provider callback",
 };
+
+const FIELD_LABEL: Record<string, string> = {
+  providerReference: "Provider / bank reference",
+  paidAt: "Paid date",
+  reason: "Purpose",
+  invoiceRef: "Invoice ref",
+  payPeriodStart: "Pay period start",
+  payPeriodEnd: "Pay period end",
+};
+
+/** Field-level before → after for a manual correction (never carries the destination reference). */
+function Changes({ meta }: { meta?: Record<string, unknown> }) {
+  const changes = meta?.changes as Record<string, { from: string | null; to: string | null }> | undefined;
+  if (!changes) return null;
+  return (
+    <ul className="mt-1.5 space-y-0.5 text-xs">
+      {Object.entries(changes).map(([k, v]) => (
+        <li key={k}>
+          <span className="font-medium">{FIELD_LABEL[k] ?? k}:</span> <span className="text-muted-foreground line-through">{v.from ?? "—"}</span> → <span>{v.to ?? "—"}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 /** Append-only history. Contains no destination data, so it is safe for every payments.view role. */
 export function PaymentTimeline({ events, currency }: { events: PaymentDetail["events"]; currency: string }) {
@@ -46,6 +70,7 @@ export function PaymentTimeline({ events, currency }: { events: PaymentDetail["e
             </span>
           </div>
           {e.reason && <p className="mt-1.5 text-muted-foreground">{e.reason}</p>}
+          <Changes meta={e.meta} />
         </li>
       ))}
     </ol>

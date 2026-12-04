@@ -27,6 +27,7 @@ export default async function CandidatesPage({ searchParams }: { searchParams: P
     q: sp.q,
     stage: sp.stage || undefined,
     authType: sp.authType || undefined,
+    employerId: sp.employerId || undefined,
     ownerId: sp.ownerId || undefined,
     tag: sp.tag || undefined,
     dueBefore: sp.dueBefore || undefined,

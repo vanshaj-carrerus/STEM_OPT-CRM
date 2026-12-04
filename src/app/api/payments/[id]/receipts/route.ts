@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { paymentRoute } from "@/lib/payments/route";
 import { PaymentError } from "@/lib/payments/errors";
 import { addReceipt, listReceipts } from "@/lib/payments/receipts";
-import { MAX_UPLOAD_BYTES } from "@/lib/storage";
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +22,7 @@ export const POST = paymentRoute(async (user, req: NextRequest, ctx: { params: P
   const form = await req.formData();
   const file = form.get("file");
   if (!(file instanceof File)) throw new PaymentError("Choose a file to upload.", 422, "validation", { file: "Required" });
-  if (file.size > MAX_UPLOAD_BYTES) throw new PaymentError("File exceeds the 15 MB limit.", 413, "too_large", { file: "Too large" });
+  if (file.size > MAX_UPLOAD_BYTES) throw new PaymentError(`File exceeds the ${MAX_UPLOAD_LABEL} limit.`, 413, "too_large", { file: "Too large" });
   const data = Buffer.from(await file.arrayBuffer());
   // "provider_callback" evidence is created only by verified webhooks, never by a browser upload
   const kind = String(form.get("kind") ?? "receipt");

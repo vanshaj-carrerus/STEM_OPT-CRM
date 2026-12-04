@@ -7,7 +7,7 @@ import type { SessionUser } from "@/lib/auth/session";
 import { toActionError, type ActionResult } from "@/lib/payroll/errors";
 import {
   approveBatch, createBatch, createCorrectionBatch, markBatchFailed, markSubmittedToProvider, reconcileBatch, recordProviderEvidence,
-  rejectBatch, removeItem, reopenFailed, saveItem, setItemExcluded, submitForReview, voidBatch,
+  rejectBatch, removeItem, reopenFailed, saveItem, setItemExcluded, submitForReview, updateBatchDetails, voidBatch,
 } from "@/lib/payroll/batches";
 import { clearPayrollMapping, updatePayrollMapping } from "@/lib/payroll/mapping";
 import { commitRegisterImport, previewRegisterImport, type ImportPreview } from "@/lib/payroll/import";
@@ -45,6 +45,25 @@ export async function createBatchAction(_p: ActionResult, fd: FormData): Promise
   });
   if (r.error) return r;
   redirect(`/payroll/${id}`);
+}
+
+/** Manual correction of a batch's details at any stage (pay period/company only while editable). */
+export async function updateBatchDetailsAction(_p: ActionResult, fd: FormData) {
+  const id = s(fd, "batchId");
+  return exec(batchPaths(id), async (a) => {
+    await updateBatchDetails(a, id, {
+      changeReason: s(fd, "changeReason") || undefined,
+      payPeriodStart: s(fd, "payPeriodStart"),
+      payPeriodEnd: s(fd, "payPeriodEnd"),
+      payDate: s(fd, "payDate"),
+      companyRef: s(fd, "companyRef"),
+      externalRef: s(fd, "externalRef"),
+      payStatementRef: s(fd, "payStatementRef"),
+      notes: fd.has("notes") ? s(fd, "notes") : undefined,
+      providerEvidenceNote: fd.has("providerEvidenceNote") ? s(fd, "providerEvidenceNote") : undefined,
+    });
+    return "Batch details updated. The change is in the history.";
+  });
 }
 
 export async function submitReviewAction(_p: ActionResult, fd: FormData) {

@@ -20,7 +20,10 @@
     "email:check": "tsx scripts/email-check.ts",
     "email:live-otp": "tsx scripts/email-otp-live-test.ts",
     "auth:smoke": "tsx scripts/auth-http-smoke.ts",
-    "candidates:smoke": "tsx scripts/candidates-http-smoke.ts"
+    "candidates:smoke": "tsx scripts/candidates-http-smoke.ts",
+    "e2e": "playwright test",
+    "e2e:seed": "tsx scripts/e2e-seed.ts",
+    "audit:prune-reads": "tsx scripts/audit-prune-reads.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.7",

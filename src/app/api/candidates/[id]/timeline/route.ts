@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { apiError, route } from "@/lib/api";
 import { loadCandidateFor } from "@/lib/auth/guard";
-import { audit } from "@/lib/audit";
 import { can } from "@/lib/rbac/can";
 import { connectDb } from "@/lib/db/connect";
 import { AuditEvent, type IAuditEvent } from "@/lib/db/models/audit";
@@ -45,6 +44,5 @@ export const GET = route(async (user, _req: NextRequest, ctx: Ctx) => {
     const rows = await AuditEvent.find({ candidateId: id }).sort({ createdAt: -1 }).limit(100).lean<IAuditEvent[]>();
     body.activity = rows.map((r) => ({ at: r.createdAt, by: r.actorEmail ?? "system", action: r.action, entityType: r.entityType, summary: r.summary }));
   }
-  await audit({ actor: user, action: "read", entityType: "candidate_timeline", entityId: id, candidateId: id, source: "api", summary: "Viewed immigration timeline via API" });
   return NextResponse.json(body);
 });

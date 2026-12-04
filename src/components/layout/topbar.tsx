@@ -1,13 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { LogOut, Moon, Sun, KeyRound } from "lucide-react";
 import Link from "next/link";
 import { logoutAction } from "@/lib/auth/actions";
 import { Button } from "@/components/ui/button";
 
+/** The theme lives on <html data-theme>; React subscribes to it instead of mirroring it into state. */
+const THEME_EVENT = "crm-theme";
+const subscribeTheme = (cb: () => void) => {
+  window.addEventListener(THEME_EVENT, cb);
+  return () => window.removeEventListener(THEME_EVENT, cb);
+};
+const themeSnapshot = () => document.documentElement.dataset.theme === "dark";
+function applyTheme(dark: boolean) {
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  window.dispatchEvent(new Event(THEME_EVENT));
+}
+
 function ThemeToggle() {
-  const [dark, setDark] = useState(false);
+  const dark = useSyncExternalStore(subscribeTheme, themeSnapshot, () => false);
   useEffect(() => {
     const saved = (() => {
       try {
@@ -16,9 +28,7 @@ function ThemeToggle() {
         return null;
       }
     })();
-    const isDark = saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
-    document.documentElement.dataset.theme = isDark ? "dark" : "light";
-    setDark(isDark);
+    applyTheme(saved ? saved === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches);
   }, []);
   return (
     <Button
@@ -27,8 +37,7 @@ function ThemeToggle() {
       aria-label="Toggle dark mode"
       onClick={() => {
         const next = !dark;
-        setDark(next);
-        document.documentElement.dataset.theme = next ? "dark" : "light";
+        applyTheme(next);
         try {
           localStorage.setItem("crm-theme", next ? "dark" : "light");
         } catch {}

@@ -1,4 +1,5 @@
 import { connectDb } from "@/lib/db/connect";
+import { assertNoLegalHold } from "@/lib/retention/service";
 import { AuthorizationPeriod, Employer, type IAuthorizationPeriod } from "@/lib/db/models/employer";
 import { I983Record } from "@/lib/db/models/immigration-extra";
 import { audit } from "@/lib/audit";
@@ -96,6 +97,9 @@ export async function deletePeriod(actor: SessionUser, candidateId: string, peri
   const p = await AuthorizationPeriod.findOne({ _id: periodId, candidateId });
   if (!p) throw new ImmigrationError("Authorization period not found.");
   if (p.verification === "verified") throw new ImmigrationError("A verified period cannot be deleted. Un-verify or reject it first (with a reason).");
+  await assertNoLegalHold(candidateId, "deleting an authorization period").catch((e) => {
+    throw new ImmigrationError(e instanceof Error ? e.message : "Blocked by legal hold.");
+  });
   await p.deleteOne();
   await I983Record.deleteMany({ authorizationPeriodId: periodId });
   await audit({

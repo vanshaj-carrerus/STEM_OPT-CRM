@@ -129,6 +129,7 @@ export async function CandidateTrackerTab({ candidateId }: CandidateTabProps) {
                               id: task._id, title: task.title, status: task.status, dueDate: task.dueDate, ownerId: task.ownerId ?? null,
                               checklist: task.checklist.map((c) => ({ label: c.label, done: !!c.done })),
                               requiresEvidence: EVIDENCE_REQUIRED(task.kind),
+                              description: task.description, priority: task.priority, manual: task.source === "manual",
                             }}
                             owners={ownerOptions}
                             canEdit

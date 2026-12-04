@@ -383,6 +383,8 @@ export interface CandidateListQuery {
   q?: string;
   stage?: string;
   authType?: string;
+  /** Current employer (needs immigration.view). */
+  employerId?: string;
   ownerId?: string;
   tag?: string;
   dueBefore?: string;
@@ -400,8 +402,13 @@ export function buildCandidateFilter(actor: Actor, q: CandidateListQuery): Recor
     const re = new RegExp(escapeRe(q.q.trim().slice(0, 80)), "i");
     and.push({ $or: [{ legalName: re }, { preferredName: re }, { emailLower: re }, { candidateCode: re }, { school: re }, { phone: re }] });
   }
-  if (q.stage) and.push({ stage: String(q.stage) });
+  if (q.stage) {
+    // one stage, or a comma-separated set (the dashboard "active pipeline" tiles link to new,onboarding,active,on_hold)
+    const stages = String(q.stage).split(",").map((x) => x.trim()).filter((x): x is (typeof CANDIDATE_STAGES)[number] => (CANDIDATE_STAGES as readonly string[]).includes(x));
+    and.push({ stage: stages.length > 1 ? { $in: stages } : (stages[0] ?? String(q.stage)) });
+  }
   if (q.authType && can(actor, "immigration.view")) and.push({ authType: String(q.authType) });
+  if (q.employerId && can(actor, "immigration.view")) and.push({ currentEmployerId: String(q.employerId) });
   if (q.ownerId) and.push({ ownerId: q.ownerId === "unassigned" ? null : String(q.ownerId) });
   if (q.tag) and.push({ tags: String(q.tag) });
   if (q.dueBefore) and.push({ nextDueDate: { $ne: null, $lte: String(q.dueBefore) } });
@@ -517,6 +524,14 @@ export async function bulkUpdate(
   const update: Record<string, unknown> = { $set: set };
   if (tag) update.$addToSet = { tags: tag };
   const res = await Candidate.updateMany({ _id: { $in: matchedIds } }, update);
+  if (change.stage) {
+    // retention anchor: stamp closing time once, clear it when reopened
+    if (change.stage === "offboarded" || change.stage === "archived") {
+      await Candidate.updateMany({ _id: { $in: matchedIds }, closedAt: null }, { $set: { closedAt: new Date() } });
+    } else {
+      await Candidate.updateMany({ _id: { $in: matchedIds }, closedAt: { $ne: null } }, { $set: { closedAt: null } });
+    }
+  }
 
   await audit({
     actor,

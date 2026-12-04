@@ -10,10 +10,10 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 /**
- * POST /api/cron/tick — for serverless schedulers. Authorised ONLY by `Authorization: Bearer $CRON_SECRET`
+ * POST or GET /api/cron/tick — for serverless schedulers. Authorised ONLY by `Authorization: Bearer $CRON_SECRET`
  * (disabled when CRON_SECRET is unset). Rate-limited; the job itself is idempotent so extra ticks are harmless.
  */
-export async function POST(req: NextRequest) {
+async function tick(req: NextRequest) {
   const secret = env().CRON_SECRET;
   if (!secret) return apiError(404, "Not found");
   const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
@@ -25,3 +25,8 @@ export async function POST(req: NextRequest) {
   });
   return NextResponse.json({ ok: true, summary });
 }
+
+/** Manual / generic schedulers. */
+export const POST = tick;
+/** Vercel Cron issues GET requests and sends `Authorization: Bearer $CRON_SECRET` when that env var is set. */
+export const GET = tick;

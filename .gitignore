@@ -48,3 +48,9 @@ next-env.d.ts
 /.next-smoke/
 
 /.next-smoke2/
+
+# Playwright e2e
+/.e2e/
+/.next-e2e/
+/test-results/
+/playwright-report/

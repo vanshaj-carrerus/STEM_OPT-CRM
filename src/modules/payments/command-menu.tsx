@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
 import { Field, FormAlert, Input, Select, SubmitButton, Textarea } from "@/components/ui/form";
@@ -9,12 +9,13 @@ import { paymentCommandAction, type PaymentFormState } from "@/app/(app)/payment
 
 function CommandDialog({ paymentId, spec }: { paymentId: string; spec: CommandSpec }) {
   const [open, setOpen] = useState(false);
-  const [state, action] = useActionState<PaymentFormState, FormData>(paymentCommandAction, {});
+  // close from inside the action (an event) rather than from an effect that sets state
+  const [state, action] = useActionState<PaymentFormState, FormData>(async (prev, fd) => {
+    const next = await paymentCommandAction(prev, fd);
+    if (next.saved && !next.message?.startsWith("Approval recorded")) setOpen(false);
+    return next;
+  }, {});
   const fe = state.fieldErrors ?? {};
-
-  useEffect(() => {
-    if (state.saved && !state.message?.startsWith("Approval recorded")) setOpen(false);
-  }, [state]);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>

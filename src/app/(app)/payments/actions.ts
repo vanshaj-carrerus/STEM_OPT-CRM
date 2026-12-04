@@ -12,6 +12,7 @@ import { linkedEventSchema, paymentInputSchema, reasonSchema, reconcileSchema, s
 import { approvePayment, cancelPayment, createPayment, previewRisk, rejectPayment, submitForApproval, updateDraftPayment } from "@/lib/payments/service";
 import { flagBeneficiaryMismatch, markFailed, markPaid, markProcessing, recordLinkedEvent, recordSubmission, reconcilePayment, reversePayment } from "@/lib/payments/execution";
 import { mintReceiptDownload } from "@/lib/payments/receipts";
+import { amendPayment } from "@/lib/payments/amend";
 
 export interface PaymentFormState {
   error?: string;
@@ -145,6 +146,21 @@ export async function paymentCommandAction(_p: PaymentFormState, fd: FormData): 
   revalidatePath("/payments");
   revalidatePath("/dashboard");
   return { saved: true, message: "Saved." };
+}
+
+/* --------------------- manual correction after Draft (with history) --------------------- */
+
+export async function amendPaymentAction(_p: PaymentFormState, fd: FormData): Promise<PaymentFormState> {
+  const id = str(fd, "id");
+  try {
+    const actor = await requireAction();
+    await amendPayment(actor, id, obj(fd) as never);
+  } catch (e) {
+    return toState(e);
+  }
+  revalidatePath(`/payments/${id}`);
+  revalidatePath("/payments");
+  return { saved: true, message: "Details corrected. The change and your reason are in the timeline." };
 }
 
 /* --------------------------------- evidence --------------------------------- */

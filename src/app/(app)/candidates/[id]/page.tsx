@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { isCandidateHeld } from "@/lib/retention/service";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AlertTriangle, Pencil, ShieldCheck, ShieldAlert } from "lucide-react";
@@ -8,7 +9,6 @@ import type { Permission } from "@/lib/rbac/permissions";
 import { toCandidateView } from "@/lib/candidates/service";
 import { userNameMap } from "@/lib/users/directory";
 import { AUTH_TYPE_LABELS, STAGE_LABELS } from "@/lib/db/models/candidate";
-import { audit } from "@/lib/audit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -83,10 +83,7 @@ export default async function CandidateDetailPage({
     }
   }
 
-  if (tab === "overview") {
-    await audit({ actor: user, action: "read", entityType: "candidate", entityId: id, candidateId: id, summary: "Viewed candidate profile" });
-  }
-
+  const onHold = can(user, "retention.view") ? await isCandidateHeld(id) : false;
   const auth = candidate.authType !== "none" ? AUTH_TYPE_LABELS[candidate.authType] : null;
   const canSeeImmigration = can(user, "immigration.view");
 
@@ -103,6 +100,7 @@ export default async function CandidateDetailPage({
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">{candidate.legalName}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <Badge tone="primary">{STAGE_LABELS[candidate.stage]}</Badge>
+            {onHold && <Badge tone="danger">Legal hold</Badge>}
             {canSeeImmigration && auth && <Badge tone="info">{auth}</Badge>}
             {canSeeImmigration &&
               (candidate.clearedToWork ? (

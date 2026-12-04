@@ -298,3 +298,78 @@ export async function createManualTask(actor: SessionUser, raw: ManualTaskInput)
   });
   return plain;
 }
+
+/* ------------------------- manual edit / reschedule (with history) ------------------------- */
+
+export const editTaskSchema = z.object({
+  title: z.string().trim().min(3, "Enter a title").max(200).optional(),
+  description: z.string().trim().max(4000).optional(),
+  priority: z.enum(["low", "normal", "high", "urgent"]).optional(),
+  reason: z.string().trim().max(300).optional(),
+});
+export type EditTaskInput = z.input<typeof editTaskSchema>;
+
+/**
+ * Edit a task by hand. Manual tasks: title, description, priority. System tasks (milestones, monthly reviews, change
+ * reviews): description and priority only — their title and source dates come from verified data, so a different due date
+ * goes through `rescheduleTask`. Every edit is audited with before/after and also written into the task's own notes so the
+ * history is visible on the task itself.
+ */
+export async function editTask(actor: SessionUser, id: string, raw: EditTaskInput) {
+  const input = editTaskSchema.parse(raw);
+  const t = await loadForEdit(actor, id);
+  if (["completed", "waived", "cancelled"].includes(t.status)) throw new TaskError("A closed task is history and cannot be edited. Add a note instead.", 409);
+  const manual = t.source === "manual";
+  if (input.title !== undefined && input.title !== t.title && !manual) throw new TaskError("The title of a system-generated task cannot be changed — it comes from verified dates. Add a note or change the priority instead.");
+
+  const changes: Record<string, { from: string | null; to: string | null }> = {};
+  const before = { title: t.title, description: t.description ?? "", priority: t.priority };
+  if (input.title !== undefined && input.title !== t.title) {
+    changes.title = { from: t.title, to: input.title };
+    t.title = input.title;
+  }
+  if (input.description !== undefined && input.description !== (t.description ?? "")) {
+    changes.description = { from: t.description ?? null, to: input.description };
+    t.description = input.description;
+  }
+  if (input.priority !== undefined && input.priority !== t.priority) {
+    changes.priority = { from: t.priority, to: input.priority };
+    t.priority = input.priority;
+  }
+  if (!Object.keys(changes).length) throw new TaskError("Nothing was changed.");
+  const label = Object.keys(changes).join(", ");
+  t.notes.push({ text: `Edited ${label}${input.reason ? ` — ${input.reason.trim()}` : ""}`, at: new Date(), by: actor.id, byName: actor.name });
+  const saved = await save(t);
+  await audit({
+    actor, action: "update", entityType: "task", entityId: id, candidateId: t.candidateId,
+    summary: `Edited task "${saved.title}" (${label})`, reason: input.reason?.trim() || undefined,
+    before, after: { title: saved.title, description: saved.description ?? "", priority: saved.priority },
+  });
+  return saved;
+}
+
+/**
+ * Move an open task to ANY date (earlier or later) with a reason. The original due date and every move are preserved on the
+ * task, and a re-generated schedule will not overwrite a date a person set. Official DSO deadlines are unaffected — this is
+ * the internal due date only.
+ */
+export async function rescheduleTask(actor: SessionUser, id: string, input: { newDueDate: string; reason: string }) {
+  const t = await loadForEdit(actor, id);
+  if (!["open", "in_progress", "waiting_candidate", "waiting_employer", "waiting_dso"].includes(t.status)) throw new TaskError("Only open tasks can be rescheduled.");
+  if (!isDateOnly(input.newDueDate)) throw new TaskError("Enter a valid date.");
+  if (input.newDueDate === t.dueDate) throw new TaskError("That is already the due date.");
+  const reason = input.reason.trim();
+  if (reason.length < 5) throw new TaskError("Say why you are changing the due date (at least 5 characters).");
+  const before = snapshot(t);
+  const later = input.newDueDate > t.dueDate;
+  t.snoozes.push({ from: t.dueDate, to: input.newDueDate, reason, at: new Date(), by: actor.id });
+  t.originalDueDate = t.originalDueDate || t.dueDate;
+  t.dueDate = input.newDueDate;
+  if (later) t.escalationLevel = 0;
+  const saved = await save(t);
+  await audit({
+    actor, action: "status_change", entityType: "task", entityId: id, candidateId: t.candidateId,
+    summary: `Rescheduled task "${t.title}" from ${before.dueDate} to ${input.newDueDate}`, reason, before, after: snapshot(saved),
+  });
+  return saved;
+}

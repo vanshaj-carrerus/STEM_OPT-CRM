@@ -21,6 +21,7 @@ export const GET = route(async (user, req: NextRequest) => {
     q: sp.get("q") ?? undefined,
     stage: sp.get("stage") || undefined,
     authType: sp.get("authType") || undefined,
+    employerId: sp.get("employerId") || undefined,
     ownerId: sp.get("ownerId") || undefined,
     tag: sp.get("tag") || undefined,
     dueBefore: sp.get("dueBefore") || undefined,

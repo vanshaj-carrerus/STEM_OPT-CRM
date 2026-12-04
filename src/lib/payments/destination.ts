@@ -68,7 +68,7 @@ export const MAX_DESTINATION_LEN = 80;
 export function validateDestinationReference(input: string | null | undefined): DestinationCheck {
   const raw = (input ?? "").replace(/\s+/g, " ").trim();
   if (!raw) return { ok: true, masked: "", wasMasked: false };
-  // eslint-disable-next-line no-control-regex
+   
   if (/[\u0000-\u001f]/.test(raw)) return { ok: false, masked: "", wasMasked: false, error: "Destination reference contains invalid characters." };
   if (containsCardNumber(raw)) {
     return {

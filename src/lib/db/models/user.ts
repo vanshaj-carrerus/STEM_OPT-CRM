@@ -20,6 +20,16 @@ export interface IUser {
   lastLoginAt?: Date | null;
   passwordChangedAt?: Date | null;
   createdBy?: string | null;
+  /** SHA-256 of the invite token (the raw token only ever exists in the invite e-mail). Valid until inviteExpiresAt, and can be used more than once. */
+  inviteTokenHash?: string | null;
+  inviteExpiresAt?: Date | null;
+  /** First time the link was used to set a password (the invite then counts as accepted, but the link keeps working until it expires). */
+  inviteAcceptedAt?: Date | null;
+  inviteLastUsedAt?: Date | null;
+  invitedAt?: Date | null;
+  /** Soft delete: the account can no longer sign in and disappears from pickers, but audit history keeps its name. */
+  deletedAt?: Date | null;
+  deletedBy?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -42,6 +52,13 @@ const schema = makeSchema<IUser>({
   lastLoginAt: { type: Date, default: null },
   passwordChangedAt: { type: Date, default: null },
   createdBy: { type: String, default: null },
+  inviteTokenHash: { type: String, default: null, index: true },
+  inviteExpiresAt: { type: Date, default: null },
+  inviteAcceptedAt: { type: Date, default: null },
+  inviteLastUsedAt: { type: Date, default: null },
+  invitedAt: { type: Date, default: null },
+  deletedAt: { type: Date, default: null },
+  deletedBy: { type: String, default: null },
 });
 
 export const User = model<IUser>("User", schema, "users");

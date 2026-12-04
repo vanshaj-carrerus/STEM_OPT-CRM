@@ -3,6 +3,7 @@ import Link from "next/link";
 import { AlertTriangle } from "lucide-react";
 import { requirePage } from "@/lib/auth/guard";
 import { can } from "@/lib/rbac/can";
+import { resolveFilteredCandidateIds, sanitizeDashboardFilters } from "@/lib/dashboard/filters";
 import { listEmergencyItems, listLinkableBatches, listPayrollOwners } from "@/lib/payroll/queries";
 import type { EmergencyStatus } from "@/lib/payroll/rules";
 import { formatDate, todayIn } from "@/lib/compliance/dates";
@@ -23,7 +24,9 @@ export default async function EmergencyPayrollPage({ searchParams }: { searchPar
   const user = await requirePage("emergency.view");
   const sp = await searchParams;
   const view = sp.view === "resolved" ? "resolved" : "active";
-  const { rows, total } = await listEmergencyItems(user, { view, q: sp.q, page: Number(sp.page) || 1 });
+  const df = sanitizeDashboardFilters(user, sp);
+  const candidateIds = await resolveFilteredCandidateIds(user, df);
+  const { rows, total } = await listEmergencyItems(user, { view, q: sp.q, page: Number(sp.page) || 1, candidateIds, from: df.from, to: df.to });
   const canFlag = can(user, "emergency.manage");
   const [owners, batches] = canFlag ? await Promise.all([listPayrollOwners(), listLinkableBatches()]) : [[], []];
   const today = todayIn(user.timezone);

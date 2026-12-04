@@ -5,7 +5,8 @@ import { DOCUMENT_TYPE_MAP } from "@/lib/documents/types";
 import type { EvidenceDocInfo } from "@/lib/immigration/evidence";
 import type { I983View, PeriodView } from "@/lib/immigration/overview";
 import {
-  addUnemploymentAction, revokeClearanceAction, saveI983Action, savePeriodAction, unverifyPeriodAction,
+  addUnemploymentAction,
+  editUnemploymentAction, revokeClearanceAction, saveI983Action, savePeriodAction, unverifyPeriodAction,
 } from "./actions";
 import { FormDialog, SelectField, TextAreaField, TextField } from "./form-dialog";
 
@@ -147,6 +148,26 @@ export function UnemploymentDialog({ candidateId }: { candidateId: string }) {
         <TextField name="endDate" label="Last day" type="date" hint="Blank = ongoing" />
       </div>
       <TextAreaField name="notes" label="Notes / source" rows={2} maxLength={1000} />
+    </FormDialog>
+  );
+}
+
+export function EditUnemploymentDialog({ candidateId, period }: { candidateId: string; period: { id: string; startDate: string; endDate?: string | null; notes?: string | null } }) {
+  return (
+    <FormDialog
+      title="Correct unemployment period"
+      description="Fix wrong dates or notes. A change to the dates sends the period back to 'unverified' unless you can verify it yourself. The change and your reason are kept in the history."
+      triggerLabel="Edit"
+      triggerVariant="ghost"
+      action={editUnemploymentAction}
+      hidden={{ candidateId, periodId: period.id }}
+    >
+      <div className="grid gap-4 sm:grid-cols-2">
+        <TextField name="startDate" label="First day" type="date" required defaultValue={period.startDate} />
+        <TextField name="endDate" label="Last day" type="date" hint="Blank = ongoing" defaultValue={period.endDate ?? ""} />
+      </div>
+      <TextAreaField name="notes" label="Notes / source" rows={2} maxLength={1000} defaultValue={period.notes ?? ""} />
+      <TextField name="reason" label="Why are you changing this?" required maxLength={300} />
     </FormDialog>
   );
 }

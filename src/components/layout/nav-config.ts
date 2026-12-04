@@ -11,6 +11,9 @@ import {
   Settings2,
   ScrollText,
   UserCog,
+  ClipboardCheck,
+  Activity,
+  Archive,
   type LucideIcon,
 } from "lucide-react";
 import type { Permission } from "@/lib/rbac/permissions";
@@ -57,6 +60,9 @@ export const NAV: NavGroup[] = [
       { href: "/admin/users", label: "Users & roles", icon: UserCog, anyOf: ["admin.users"] },
       { href: "/admin/settings", label: "Settings", icon: Settings2, anyOf: ["admin.settings"] },
       { href: "/admin/audit", label: "Audit log", icon: ScrollText, anyOf: ["audit.view"] },
+      { href: "/admin/access-review", label: "Access review", icon: ClipboardCheck, anyOf: ["admin.users"] },
+      { href: "/admin/retention", label: "Retention & holds", icon: Archive, anyOf: ["retention.view"] },
+      { href: "/admin/integrations", label: "Integration health", icon: Activity, anyOf: ["admin.integrations"] },
     ],
   },
 ];

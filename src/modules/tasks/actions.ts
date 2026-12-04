@@ -10,7 +10,9 @@ import {
   addTaskNote,
   completeTask,
   createManualTask,
+  editTask,
   reassignTask,
+  rescheduleTask,
   setTaskStatus,
   snoozeTask,
   toggleChecklistItem,
@@ -62,6 +64,21 @@ export async function waiveTaskAction(_p: TaskFormState, fd: FormData): Promise<
 
 export async function snoozeTaskAction(_p: TaskFormState, fd: FormData): Promise<TaskFormState> {
   return guarded((actor) => snoozeTask(actor, str(fd, "id"), { newDueDate: str(fd, "newDueDate"), reason: str(fd, "reason") }));
+}
+
+export async function editTaskAction(_p: TaskFormState, fd: FormData): Promise<TaskFormState> {
+  return guarded((actor) =>
+    editTask(actor, str(fd, "id"), {
+      title: fd.has("title") ? str(fd, "title") : undefined,
+      description: fd.has("description") ? str(fd, "description") : undefined,
+      priority: (str(fd, "priority") || undefined) as "normal" | undefined,
+      reason: str(fd, "reason") || undefined,
+    }),
+  );
+}
+
+export async function rescheduleTaskAction(_p: TaskFormState, fd: FormData): Promise<TaskFormState> {
+  return guarded((actor) => rescheduleTask(actor, str(fd, "id"), { newDueDate: str(fd, "newDueDate"), reason: str(fd, "reason") }));
 }
 
 export async function reassignTaskAction(_p: TaskFormState, fd: FormData): Promise<TaskFormState> {

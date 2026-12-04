@@ -10,6 +10,7 @@ import { User, type IUser } from "@/lib/db/models/user";
 import { PAYROLL_STATUSES, type PayrollStatus } from "./rules";
 import { batchView, itemView, type BatchView, type ItemView } from "./serialize";
 import { PayrollError } from "./errors";
+import type { WidgetFilter } from "@/lib/dashboard/filters";
 
 /**
  * Read models for pages, APIs and the dashboard. Every function takes the actor and trims server-side:
@@ -28,7 +29,7 @@ async function scopedCandidateIds(actor: Actor): Promise<string[] | null> {
 
 /* --------------------------------- batches --------------------------------- */
 
-export interface BatchListQuery {
+export interface BatchListQuery extends Pick<WidgetFilter, "candidateIds"> {
   status?: string;
   from?: string; // pay date >=
   to?: string; // pay date <=
@@ -50,6 +51,8 @@ export async function listBatches(actor: Actor, q: BatchListQuery = {}) {
   if (q.from && /^\d{4}-\d{2}-\d{2}$/.test(q.from)) date.$gte = q.from;
   if (q.to && /^\d{4}-\d{2}-\d{2}$/.test(q.to)) date.$lte = q.to;
   if (Object.keys(date).length) filter["payPeriod.payDate"] = date;
+  // candidate-level dashboard filters: only batches that include at least one of those candidates
+  if (q.candidateIds) filter._id = { $in: await PayrollItem.distinct("batchId", { candidateId: { $in: q.candidateIds } }) };
   const page = Math.max(1, q.page ?? 1);
   const pageSize = Math.min(100, q.pageSize ?? 25);
   const [rows, total] = await Promise.all([
@@ -159,13 +162,15 @@ async function toEmergencyViews(actor: Actor, rows: IEmergencyPayrollItem[], wit
   });
 }
 
-export async function listEmergencyItems(actor: Actor, input: { view?: "active" | "resolved"; active?: boolean; resolved?: boolean; q?: string; candidateId?: string; page?: number } = {}) {
+export async function listEmergencyItems(actor: Actor, input: { view?: "active" | "resolved"; active?: boolean; resolved?: boolean; q?: string; candidateId?: string; page?: number } & WidgetFilter = {}) {
   if (!can(actor, "emergency.view")) throw new PayrollError("Not allowed.", 404);
   await connectDb();
   const opts = { ...input, view: input.view ?? (input.resolved ? "resolved" : "active") } as typeof input & { view: "active" | "resolved" };
   const and: Record<string, unknown>[] = [{ isActive: opts.view === "active" }];
   const ids = await scopedCandidateIds(actor);
   if (ids) and.push({ candidateId: { $in: ids } });
+  if (opts.candidateIds) and.push({ candidateId: { $in: opts.candidateIds } });
+  if (opts.from || opts.to) and.push({ requestedPayDate: { ...(opts.from ? { $gte: opts.from } : {}), ...(opts.to ? { $lte: opts.to } : {}) } });
   if (opts.candidateId) and.push({ candidateId: opts.candidateId });
   if (opts.q?.trim()) {
     const re = new RegExp(esc(opts.q.trim().slice(0, 80)), "i");
@@ -234,26 +239,32 @@ export interface PayrollDashboard {
   reconciliationDifferenceTotalCents?: number;
 }
 
-export async function payrollDashboard(actor: Actor): Promise<PayrollDashboard> {
+export async function payrollDashboard(actor: Actor, f: WidgetFilter = {}): Promise<PayrollDashboard> {
   await connectDb();
+  const range = f.from || f.to ? { ...(f.from ? { $gte: f.from } : {}), ...(f.to ? { $lte: f.to } : {}) } : null;
+  const batchScope: Record<string, unknown> = {};
+  if (range) batchScope["payPeriod.payDate"] = range;
+  if (f.candidateIds) batchScope._id = { $in: await PayrollItem.distinct("batchId", { candidateId: { $in: f.candidateIds } }) };
   const out: PayrollDashboard = {
     batchesByStatus: Object.fromEntries(PAYROLL_STATUSES.map((s) => [s, 0])) as Record<PayrollStatus, number>,
     activeEmergency: 0, emergencyActionRequired: 0, emergencyResolved30d: 0, reconciliationDifferences: 0, unreconciledProcessed: 0,
   };
   if (can(actor, "payroll.view")) {
-    const grouped = await PayrollBatch.aggregate<{ _id: PayrollStatus; n: number }>([{ $group: { _id: "$status", n: { $sum: 1 } } }]);
+    const grouped = await PayrollBatch.aggregate<{ _id: PayrollStatus; n: number }>([{ $match: batchScope }, { $group: { _id: "$status", n: { $sum: 1 } } }]);
     for (const g of grouped) if (g._id in out.batchesByStatus) out.batchesByStatus[g._id] = g.n;
     const [diff, unrec] = await Promise.all([
-      PayrollBatch.find({ status: "processed", "reconciliation.status": "mismatch" }).select("reconciliation").lean<IPayrollBatch[]>(),
-      PayrollBatch.countDocuments({ status: "processed", "reconciliation.status": "pending" }),
+      PayrollBatch.find({ ...batchScope, status: "processed", "reconciliation.status": "mismatch" }).select("reconciliation").lean<IPayrollBatch[]>(),
+      PayrollBatch.countDocuments({ ...batchScope, status: "processed", "reconciliation.status": "pending" }),
     ]);
     out.reconciliationDifferences = diff.length;
     out.unreconciledProcessed = unrec;
     if (can(actor, "payroll.amounts.view")) out.reconciliationDifferenceTotalCents = diff.reduce((s, b) => s + Math.abs(b.reconciliation?.differenceCents ?? 0), 0);
   }
   if (can(actor, "emergency.view")) {
-    const ids = await scopedCandidateIds(actor);
-    const scope = ids ? { candidateId: { $in: ids } } : {};
+    const scoped = await scopedCandidateIds(actor);
+    const ids = scoped && f.candidateIds ? scoped.filter((x) => f.candidateIds!.includes(x)) : (scoped ?? f.candidateIds ?? null);
+    const scope: Record<string, unknown> = ids ? { candidateId: { $in: ids } } : {};
+    if (range) scope.requestedPayDate = range;
     const since = new Date(Date.now() - 30 * 86_400_000);
     const [active, action, resolved] = await Promise.all([
       EmergencyPayrollItem.countDocuments({ ...scope, isActive: true }),

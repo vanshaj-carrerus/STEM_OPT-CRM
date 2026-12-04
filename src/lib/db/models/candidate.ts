@@ -108,6 +108,8 @@ export interface ICandidate {
   // CRM
   source?: string;
   stage: CandidateStage;
+  /** When the candidate entered offboarded/archived (anchor for retention). Cleared if they are reopened. */
+  closedAt?: Date | null;
   priority: "low" | "normal" | "high" | "urgent";
   tags: string[];
   notes: ICandidateNote[];
@@ -189,6 +191,7 @@ const schema = makeSchema<ICandidate>({
 
   source: String,
   stage: { type: String, enum: CANDIDATE_STAGES, default: "new", index: true },
+  closedAt: { type: Date, default: null },
   priority: { type: String, enum: ["low", "normal", "high", "urgent"], default: "normal" },
   tags: { type: [String], default: [], index: true },
   notes: {
@@ -225,5 +228,14 @@ const schema = makeSchema<ICandidate>({
 schema.index({ emailLower: 1 }, { unique: true });
 schema.index({ sevisHash: 1 }, { unique: true, partialFilterExpression: { sevisHash: { $type: "string" } } });
 schema.index({ legalName: "text", emailLower: "text", candidateCode: "text", school: "text" });
+
+/** Retention anchor: stamp when a candidate is closed, clear it if they are reopened (the bulk path does the same explicitly). */
+const CLOSED_STAGES: string[] = ["offboarded", "archived"];
+schema.pre("save", function () {
+  const stage = String(this.get("stage"));
+  if (this.isNew ? CLOSED_STAGES.includes(stage) : this.isModified("stage")) {
+    this.set("closedAt", CLOSED_STAGES.includes(stage) ? (this.get("closedAt") ?? new Date()) : null);
+  }
+});
 
 export const Candidate = model<ICandidate>("Candidate", schema, "candidates");

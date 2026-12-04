@@ -31,15 +31,23 @@ export async function taskScopeFor(actor: Actor): Promise<TaskScope | null> {
   return { actorId: actor.id, all, candidateIds, categories: visibleCategories(actor) };
 }
 
-async function authTypeIds(actor: Actor, scope: TaskScope, authType: string): Promise<string[]> {
-  const filter = (scope.all ? { authType } : { authType, _id: { $in: scope.candidateIds } }) as Record<string, unknown>;
+/** Candidate ids (inside the actor's scope) matching the candidate-level task filters: authorization type and employer. */
+async function candidateSetIds(scope: TaskScope, f: Pick<TaskFilters, "authType" | "employerId">): Promise<string[]> {
+  const filter: Record<string, unknown> = scope.all ? {} : { _id: { $in: scope.candidateIds } };
+  if (f.authType) filter.authType = f.authType;
+  if (f.employerId) filter.currentEmployerId = f.employerId;
   return (await Candidate.find(filter).distinct("_id")) as string[];
 }
+
+const needsCandidateSet = (f: Pick<TaskFilters, "authType" | "employerId">) => !!(f.authType || f.employerId);
 
 /** Drop filters the actor may not use (authorization type needs immigration.view). */
 function sanitizeFilters(actor: Actor, f: TaskFilters): TaskFilters {
   const out = { ...f };
-  if (out.authType && !can(actor, "immigration.view")) delete out.authType;
+  if (!can(actor, "immigration.view")) {
+    delete out.authType;
+    delete out.employerId;
+  }
   return out;
 }
 
@@ -47,7 +55,7 @@ async function queryFor(actor: QueryActor, f: TaskFilters, today?: DateOnly) {
   const scope = await taskScopeFor(actor);
   if (!scope) return null;
   const filters = sanitizeFilters(actor, f);
-  const ids = filters.authType ? await authTypeIds(actor, scope, filters.authType) : undefined;
+  const ids = needsCandidateSet(filters) ? await candidateSetIds(scope, filters) : undefined;
   return { query: buildTaskQuery(filters, { today: todayFor(actor, today), scope }, ids), scope, today: todayFor(actor, today) };
 }
 
@@ -135,7 +143,7 @@ export async function taskWidgetCounts(actor: QueryActor, extra: TaskFilters = {
   if (!scope) return zero;
   const t = todayFor(actor, today);
   const filters = sanitizeFilters(actor, extra);
-  const ids = filters.authType ? await authTypeIds(actor, scope, filters.authType) : undefined;
+  const ids = needsCandidateSet(filters) ? await candidateSetIds(scope, filters) : undefined;
   const out = { ...zero };
   await Promise.all(
     (Object.entries(WIDGET_PRESETS) as [keyof WidgetCounts, TaskFilters["due"]][]).map(async ([key, due]) => {
@@ -146,8 +154,8 @@ export async function taskWidgetCounts(actor: QueryActor, extra: TaskFilters = {
 }
 
 /** Candidates with at least one open overdue task the actor can see (dashboard "at risk" widget). */
-export async function candidatesAtRisk(actor: QueryActor, today?: DateOnly): Promise<{ count: number; candidateIds: string[] }> {
-  const q = await queryFor(actor, { due: "overdue" }, today);
+export async function candidatesAtRisk(actor: QueryActor, today?: DateOnly, extra: TaskFilters = {}): Promise<{ count: number; candidateIds: string[] }> {
+  const q = await queryFor(actor, { ...extra, due: "overdue" }, today);
   if (!q) return { count: 0, candidateIds: [] };
   const ids = ((await Task.distinct("candidateId", q.query)) as (string | null)[]).filter((x): x is string => !!x);
   return { count: ids.length, candidateIds: ids };

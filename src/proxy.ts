@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-const PUBLIC = ["/login", "/verify-otp", "/forgot-password"];
+const PUBLIC = ["/login", "/verify-otp", "/forgot-password", "/accept-invite"];
 
 /**
  * Cheap first gate: no session cookie → send to /login. The real authorization check

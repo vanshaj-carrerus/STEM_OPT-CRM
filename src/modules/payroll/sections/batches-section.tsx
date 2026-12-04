@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { SessionUser } from "@/lib/auth/session";
 import { can } from "@/lib/rbac/can";
 import { listBatches } from "@/lib/payroll/queries";
+import { resolveFilteredCandidateIds, sanitizeDashboardFilters } from "@/lib/dashboard/filters";
 import { PAYROLL_STATUSES, PAYROLL_STATUS_LABELS, type PayrollStatus, type ReconciliationStatus } from "@/lib/payroll/rules";
 import { formatCents } from "@/lib/payroll/money";
 import { formatDate } from "@/lib/compliance/dates";
@@ -15,7 +16,9 @@ import { BatchStatusBadge } from "../components/badges";
 type SP = Record<string, string | undefined>;
 
 export async function BatchesSection({ user, sp }: { user: SessionUser; sp: SP }) {
+  const candidateIds = await resolveFilteredCandidateIds(user, sanitizeDashboardFilters(user, sp));
   const { rows, total, page, pageSize } = await listBatches(user, {
+    candidateIds,
     status: sp.status || undefined, reconciliation: sp.reconciliation || undefined, from: sp.from || undefined, to: sp.to || undefined, page: Number(sp.page) || 1,
   });
   const showAmounts = can(user, "payroll.amounts.view");

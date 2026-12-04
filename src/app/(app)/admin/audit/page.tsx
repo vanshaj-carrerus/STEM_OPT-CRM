@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { connectDb } from "@/lib/db/connect";
-import { AuditEvent, AUDIT_ACTIONS, type IAuditEvent } from "@/lib/db/models/audit";
+import { AUDIT_ACTIONS } from "@/lib/db/models/audit";
+import { queryAuditEvents } from "@/lib/audit/query";
 import { getSessionUser } from "@/lib/auth/session";
 import { can } from "@/lib/rbac/can";
 import { PageHeader } from "@/components/layout/page-header";
@@ -27,33 +27,30 @@ const tone = (a: string): Tone =>
 export default async function AuditPage({
   searchParams,
 }: {
-  searchParams: Promise<{ action?: string; entity?: string; actor?: string; page?: string }>;
+  searchParams: Promise<{ action?: string; entity?: string; actor?: string; from?: string; to?: string; page?: string }>;
 }) {
   const me = await getSessionUser();
   if (!me || !can(me, "audit.view")) redirect("/dashboard");
   const sp = await searchParams;
   const page = Math.max(1, Number(sp.page) || 1);
 
-  const filter: Record<string, unknown> = {};
-  if (sp.action && (AUDIT_ACTIONS as readonly string[]).includes(sp.action)) filter.action = sp.action;
-  if (sp.entity) filter.entityType = sp.entity.slice(0, 60);
-  if (sp.actor) filter.actorEmail = { $regex: sp.actor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").slice(0, 80), $options: "i" };
-
-  await connectDb();
-  const [rows, total] = await Promise.all([
-    AuditEvent.find(filter)
-      .sort({ createdAt: -1 })
-      .skip((page - 1) * PAGE)
-      .limit(PAGE)
-      .lean<IAuditEvent[]>(),
-    AuditEvent.countDocuments(filter),
-  ]);
+  const { rows, total } = await queryAuditEvents({
+    action: sp.action,
+    entityType: sp.entity,
+    actorEmail: sp.actor,
+    from: sp.from,
+    to: sp.to,
+    page,
+    pageSize: PAGE,
+  });
 
   const qs = (p: number) => {
     const u = new URLSearchParams();
     if (sp.action) u.set("action", sp.action);
     if (sp.entity) u.set("entity", sp.entity);
     if (sp.actor) u.set("actor", sp.actor);
+    if (sp.from) u.set("from", sp.from);
+    if (sp.to) u.set("to", sp.to);
     u.set("page", String(p));
     return `?${u}`;
   };
@@ -73,6 +70,8 @@ export default async function AuditPage({
           </Select>
           <Input name="entity" placeholder="Entity type (e.g. candidate)" defaultValue={sp.entity ?? ""} className="w-56" />
           <Input name="actor" placeholder="Actor email" defaultValue={sp.actor ?? ""} className="w-56" />
+          <Input name="from" type="date" aria-label="From date" defaultValue={sp.from ?? ""} className="w-40" />
+          <Input name="to" type="date" aria-label="To date" defaultValue={sp.to ?? ""} className="w-40" />
           <Button type="submit" variant="secondary">
             Filter
           </Button>

@@ -54,6 +54,8 @@ export interface PaymentView {
   approvedAt: string | null;
   submittedAt: string | null;
   paidAt: string | null;
+  /** How many times descriptive details were corrected after approval (each one is in the timeline with a reason). */
+  amendmentCount?: number;
   paidVia: string | null;
   failedAt: string | null;
   cancelledAt: string | null;
@@ -136,6 +138,7 @@ export function toPaymentView(actor: Actor, p: IPayment, ctx: ViewContext): Paym
     approvedAt: iso(p.approvedAt),
     submittedAt: iso(p.submittedAt),
     paidAt: iso(p.paidAt),
+    amendmentCount: p.amendmentCount ?? 0,
     paidVia: p.paidVia ?? null,
     failedAt: iso(p.failedAt),
     cancelledAt: iso(p.cancelledAt),

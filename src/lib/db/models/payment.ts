@@ -26,6 +26,11 @@ export interface IPayment {
   /** Net of linked partial/return/correction events (denormalised; events remain the source of truth). */
   adjustmentMinor: number;
 
+  /** Descriptive fields can be corrected after approval ONLY through amendPayment (reason + history); money/payee never. */
+  amendmentCount?: number;
+  lastAmendedAt?: Date | null;
+  lastAmendedBy?: string | null;
+
   reason: string; // pay period / invoice / purpose
   payPeriodStart?: string | null;
   payPeriodEnd?: string | null;
@@ -133,6 +138,9 @@ const schema = makeSchema<IPayment>({
   linkedPaymentId: { type: String, default: null, index: true },
   retryOf: { type: String, default: null },
   requestKey: { type: String, default: null },
+  amendmentCount: { type: Number, default: 0 },
+  lastAmendedAt: { type: Date, default: null },
+  lastAmendedBy: { type: String, default: null },
 });
 
 schema.index({ candidateId: 1, createdAt: -1 });
@@ -144,6 +152,11 @@ schema.index({ providerName: 1, providerReference: 1 }, { unique: true, partialF
 schema.index({ createdBy: 1, requestKey: 1 }, { unique: true, partialFilterExpression: { requestKey: { $type: "string" } } });
 
 const MONEY = new Set<string>(MONEY_FIELDS);
+/**
+ * Descriptive text that approvers did NOT sign off as money: a typo in the purpose / invoice / pay period can be amended
+ * after approval, but only by an update that also stamps lastAmendedAt (amendPayment does; nothing else may).
+ */
+export const AMENDABLE_FIELDS = new Set<string>(["reason", "invoiceRef", "payPeriodStart", "payPeriodEnd"]);
 
 function touchedKeys(update: unknown): string[] {
   if (!update || typeof update !== "object") return [];
@@ -162,7 +175,9 @@ const guardUpdate = function (this: unknown) {
   const q = this as QueryLike;
   const update = q.getUpdate();
   if (Array.isArray(update)) throw new Error("Pipeline updates are not permitted on payments.");
-  const hit = touchedKeys(update).filter((k) => MONEY.has(k));
+  const touched = touchedKeys(update);
+  const amending = touched.includes("lastAmendedAt");
+  const hit = touched.filter((k) => MONEY.has(k) && !(amending && AMENDABLE_FIELDS.has(k)));
   if (hit.length && q.getFilter().status !== "draft") {
     throw new Error(`Payment money fields are frozen once a payment leaves Draft (${hit.join(", ")}). Cancel it and create a new linked payment.`);
   }

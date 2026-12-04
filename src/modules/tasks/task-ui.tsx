@@ -51,7 +51,7 @@ export function DueDate({ task, today }: { task: Pick<ITask, "status" | "dueDate
 /** Notes, evidence, snooze + completion history, rendered server-side (no client JS needed). */
 export function TaskHistory({ task, names }: { task: ITask; names: Record<string, string> }) {
   const lines: { at: Date; text: string }[] = [
-    ...task.snoozes.map((s) => ({ at: s.at, text: `Snoozed ${formatDate(s.from)} → ${formatDate(s.to)} by ${names[s.by] ?? "user"}: ${s.reason}` })),
+    ...task.snoozes.map((s) => ({ at: s.at, text: `${s.to < s.from ? "Moved earlier" : "Moved later"} ${formatDate(s.from)} → ${formatDate(s.to)} by ${names[s.by] ?? "user"}: ${s.reason}` })),
     ...task.notes.map((n) => ({ at: n.at, text: `Note by ${n.byName ?? names[n.by] ?? "user"}: ${n.text}` })),
     ...task.evidence.map((e) => ({
       at: e.at,
@@ -129,6 +129,7 @@ export function TaskItem({
               id: task._id, title: task.title, status: task.status, dueDate: task.dueDate, ownerId: task.ownerId ?? null,
               checklist: task.checklist.map((c) => ({ label: c.label, done: !!c.done })),
               requiresEvidence: EVIDENCE_REQUIRED(task.kind),
+              description: task.description, priority: task.priority, manual: task.source === "manual",
             }}
             owners={owners}
             canEdit

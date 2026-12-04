@@ -5,7 +5,7 @@ import { requireAction } from "@/lib/auth/guard";
 import { authorizationPeriodSchema, i983Schema, idSchema, reasonSchema, unemploymentSchema } from "@/lib/immigration/schema";
 import { createPeriod, deletePeriod, unverifyPeriod, updatePeriod, verifyPeriod } from "@/lib/immigration/service";
 import { saveI983, verifyI983 } from "@/lib/immigration/i983-service";
-import { addUnemployment, deleteUnemployment, verifyUnemployment } from "@/lib/immigration/unemployment-service";
+import { addUnemployment, deleteUnemployment, editUnemployment, verifyUnemployment } from "@/lib/immigration/unemployment-service";
 import { grantClearance, revokeClearance } from "@/lib/immigration/clearance-service";
 import { regenerateSchedule } from "@/lib/immigration/schedule";
 import { requireCandidate } from "@/lib/immigration/access";
@@ -80,6 +80,17 @@ export async function addUnemploymentAction(_prev: ActionState, fd: FormData): P
     const actor = await requireAction("immigration.edit");
     const candidateId = idSchema.parse(fd.get("candidateId"));
     await addUnemployment(actor, candidateId, unemploymentSchema.parse(formToObject(fd)));
+    refresh(candidateId);
+  });
+}
+
+export async function editUnemploymentAction(_prev: ActionState, fd: FormData): Promise<ActionState> {
+  return run(async () => {
+    const actor = await requireAction("immigration.edit");
+    const candidateId = idSchema.parse(fd.get("candidateId"));
+    const periodId = idSchema.parse(fd.get("periodId"));
+    const reason = String(fd.get("reason") ?? "");
+    await editUnemployment(actor, candidateId, periodId, { ...unemploymentSchema.parse(formToObject(fd)), reason });
     refresh(candidateId);
   });
 }

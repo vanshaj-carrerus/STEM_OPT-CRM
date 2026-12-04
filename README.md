@@ -41,6 +41,44 @@ Generate a secret: `node -e "console.log(require('crypto').randomBytes(48).toStr
 Email + password → 6-digit code emailed to the user (10 min, 5 attempts) → session (12 h absolute / 30 min idle).
 Accounts lock for 15 minutes after 5 failed passwords; all attempts are rate-limited and audit-logged.
 
+## Hosting on Vercel
+The app runs on Vercel with these settings (Project → Settings → Environment Variables):
+
+| Variable | Value |
+|---|---|
+| `MONGODB_URI`, `MONGODB_DB`, `APP_SECRET` | as above. **Atlas → Network Access must allow Vercel** (Vercel has no fixed IP; use the Atlas–Vercel integration or allow `0.0.0.0/0` with a strong DB password) |
+| `APP_URL` | your production URL, e.g. `https://crm.yourcompany.com` — **invitation e-mails link to it** |
+| `EMAIL_USER`, `EMAIL_PASS` | the Gmail app password (unchanged) |
+| `CRON_SECRET` | 16+ random characters. Vercel Cron then calls `GET /api/cron/tick` once a day (`vercel.json`, 11:00 UTC ≈ 6 am US Eastern) with it as a bearer token |
+| `STORAGE_DRIVER` | leave empty: on Vercel documents default to **encrypted GridFS in MongoDB** (the disk is not persistent) |
+
+Things to know:
+* **Upload limit is 4 MB on Vercel** (serverless request bodies are capped near 4.5 MB). Larger scans need direct-to-storage uploads (S3 / Vercel Blob) — plan this before onboarding real documents.
+* The `npm run worker` process is not used on Vercel; Vercel Cron replaces it. Check **Admin → Integration health** to see when the job last ran.
+* Run `npm run seed` once against the production database to create the first Super Admin, then invite everyone else from **Admin → Users & roles**.
+* Vercel Cron on the Hobby plan runs at most once a day and function time limits are shorter; use Pro for the 300 s job window.
+
+## Administration
+* **Users & roles** — Super Admins invite staff by e-mail (single-use link, 7 days), resend, edit profile, change role / team lead / sensitive access, disable, delete (work must be handed to another owner) and restore. A Super Admin can invite other Super Admins; the last active one cannot be removed.
+* **Access review** — sign-off every 90 days with a snapshot of all accounts (flags: sensitive grants, dormant, never signed in, expired invites).
+* **Retention & holds** — periods per record type (Settings); legal holds freeze a candidate; files are disposed of only by a Super Admin, never automatically, never while held, never payroll/payment/audit records.
+* **Integration health** — read-only status of database, e-mail, scheduler, storage and each provider (Gusto/Ria/bank show as Manual/Disabled until approved).
+* `GET /api/audit-events` — filterable audit history (JSON/CSV) without raw before/after values.
+
+## Manual entry and corrections (no dependence on automation)
+Everything can be entered and fixed by hand; automation (Gusto, Ria, bank, scheduler) only saves typing. Each correction needs a reason, keeps before/after, and shows in the record's history:
+
+| Where | What can be corrected by hand | What stays locked (and how to fix it) |
+|---|---|---|
+| **Payments** (after Draft) | provider/bank reference, paid date, purpose, invoice ref, pay period — *Correct details* | amount, currency, fee, FX, payee, type → linked partial / return / correction event, or cancel + new linked payment |
+| **Payroll batch** | pay period, company ref (while editable); notes, Gusto payroll ID, pay-statement ref, evidence note at **any** stage incl. Processed — *Edit details* | processed amounts/items → linked correction batch |
+| **Tasks** | manual: title, details, priority; system: details, priority; **reschedule earlier or later** | system task titles (they come from verified dates); official DSO deadlines |
+| **Documents** | issue/expiry date, title, type — without re-uploading | re-classifying a verified document sends it back to review; payroll/tax types are never re-classified |
+| **Unemployment periods** | dates and notes (edited dates need re-verification) | — |
+| **Reminder job** | Admin → Integration health → *Run reminder job now* (safe to repeat) | — |
+
+Already manual before: candidates, employers, employment, authorization periods, I-983, payroll items/imports/mapping/reconciliation/evidence, emergency-payroll flag/override/resolve, payment workflow commands, monthly reviews, task creation, user and access administration.
+
 ## Security model
 - **RBAC + record-level scope** (`src/lib/rbac`): roles per the spec — Super Admin, Compliance Manager/Associate (assigned candidates only),
   Payroll Preparer/Approver, Finance Operator/Approver, Auditor. Sensitive fields (SEVIS ID, EAD #, DOB, EIN, E-Verify ID, payroll amounts,
@@ -74,6 +112,9 @@ Theme: all colors/radii/typography are CSS variables in `src/app/globals.css` �
 
 ## Auth & database tooling
 `npm run test:db` (DB-backed tests incl. 64 auth + 71 candidate-management tests, scratch database only) · `npm run candidates:smoke` (real-server test of the candidate pages, forms, export and per-role views with synthetic data) · `npm run auth:smoke` (real HTTP end-to-end sign-in / OTP / lockout / reset / session test on a throw-away server + scratch database) · `npm run db:verify` · `npm run db:indexes` · `npm run db:cleanup-scratch`.
+
+## Tests
+`npm test` (logic) · `npm run test:db` (database, scratch DBs on Atlas) · `npm run e2e` (Playwright browser tests on a scratch DB) · `npm run auth:smoke` · `npm run candidates:smoke`. See [docs/acceptance-coverage.md](docs/acceptance-coverage.md) for the AC-01…AC-18 map. First time: `npx playwright install chromium`.
 
 ## Commands
 `npm run dev` · `npm run build` · `npm test` · `RUN_DB_TESTS=1 npm test` · `npm run typecheck` · `npm run worker` · `npm run seed`

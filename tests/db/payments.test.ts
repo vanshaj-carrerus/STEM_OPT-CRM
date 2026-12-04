@@ -97,7 +97,6 @@ describe("approval SoD and dual control", () => {
   });
 
   it("paid is refused without a reference and evidence", async () => {
-    const svc = await import("@/lib/payments/service");
     const ex = await import("@/lib/payments/execution");
     const { id } = await approvedPayment();
     await approveFully(id);
@@ -127,7 +126,6 @@ describe("immutable ledger", () => {
   });
 
   it("the same provider reference cannot be recorded on two payments", async () => {
-    const svc = await import("@/lib/payments/service");
     const ex = await import("@/lib/payments/execution");
     const a = await approvedPayment();
     const b = await approvedPayment();
@@ -153,7 +151,6 @@ describe("immutable ledger", () => {
 
 describe("AC-13: Ria webhook idempotency", () => {
   async function submittedPayment() {
-    const svc = await import("@/lib/payments/service");
     const ex = await import("@/lib/payments/execution");
     const { id, op } = await approvedPayment();
     await approveFully(id);

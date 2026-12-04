@@ -1,3 +1,6 @@
+/* eslint-disable @typescript-eslint/no-explicit-any --
+ * Developer-only diagnostic: it introspects EVERY mongoose model's schema internals (paths, validators, index specs) and
+ * builds fixtures from them at runtime, so the values genuinely have no static type. It is never imported by the app. */
 /**
  * Database verification.
  *

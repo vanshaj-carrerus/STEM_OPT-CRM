@@ -13,6 +13,7 @@ import { settledTotalsMinor } from "./queries-pure";
 import { toPaymentView, type PaymentView } from "./view";
 import { loadPaymentFor } from "./core";
 import { requesterIds } from "./service";
+import type { WidgetFilter } from "@/lib/dashboard/filters";
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -42,10 +43,14 @@ export interface PaymentsDashboard {
  *   pendingApprovals ⇔ listPayments({status:"awaiting_approval"}), failed ⇔ {status:"failed"},
  *   reversed ⇔ {status:"reversed"}, unreconciled ⇔ {status:"paid"}.
  */
-export async function paymentsDashboard(actor: Actor): Promise<PaymentsDashboard> {
+export async function paymentsDashboard(actor: Actor, f: WidgetFilter = {}): Promise<PaymentsDashboard> {
   assertCan(actor, "payments.view");
   await connectDb();
-  const scope = await paymentScopeFilter(actor);
+  const and: Record<string, unknown>[] = [await paymentScopeFilter(actor)];
+  if (f.candidateIds) and.push({ candidateId: { $in: f.candidateIds } });
+  if (f.from) and.push({ createdAt: { $gte: new Date(`${f.from}T00:00:00.000Z`) } });
+  if (f.to) and.push({ createdAt: { $lte: new Date(`${f.to}T23:59:59.999Z`) } });
+  const scope = and.length === 1 ? and[0] : { $and: and };
   const groups = await Payment.aggregate<{ _id: { status: PaymentStatus; currency: string }; count: number; amountMinor: number }>([
     { $match: scope },
     { $group: { _id: { status: "$status", currency: "$currency" }, count: { $sum: 1 }, amountMinor: { $sum: "$amountMinor" } } },
@@ -70,6 +75,8 @@ export async function paymentsDashboard(actor: Actor): Promise<PaymentsDashboard
 
 export interface PaymentFilters {
   candidateId?: string;
+  /** Resolved dashboard candidate set (owner / employer / authorization); null/undefined = no candidate filter. */
+  candidateIds?: string[] | null;
   type?: string;
   /** one status or a comma-separated list */
   status?: string;
@@ -90,6 +97,7 @@ const dateEnd = (d: string) => new Date(`${d}T23:59:59.999Z`);
 export async function buildPaymentFilter(actor: Actor, f: PaymentFilters): Promise<Record<string, unknown>> {
   const and: Record<string, unknown>[] = [await paymentScopeFilter(actor)];
   if (f.candidateId) and.push({ candidateId: f.candidateId });
+  if (f.candidateIds) and.push({ candidateId: { $in: f.candidateIds } });
   if (f.type) and.push({ type: f.type });
   if (f.status) {
     const list = f.status.split(",").map((s) => s.trim()).filter((s) => (PAYMENT_STATUSES as readonly string[]).includes(s));

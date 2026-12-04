@@ -23,10 +23,7 @@ export function CandidatePicker({ defaultCandidate, locked, onChange }: { defaul
 
   useEffect(() => {
     if (timer.current) clearTimeout(timer.current);
-    if (locked || q.trim().length < 2) {
-      setHits([]);
-      return;
-    }
+    if (locked || q.trim().length < 2) return;
     timer.current = setTimeout(async () => {
       setBusy(true);
       try {
@@ -44,6 +41,9 @@ export function CandidatePicker({ defaultCandidate, locked, onChange }: { defaul
     };
   }, [q, locked]);
 
+  // results only show while a search is active (derived, so no effect has to clear them)
+  const shownHits = locked || q.trim().length < 2 ? [] : hits;
+
   return (
     <div>
       <input type="hidden" name="candidateId" value={selected?.id ?? ""} />
@@ -59,10 +59,10 @@ export function CandidatePicker({ defaultCandidate, locked, onChange }: { defaul
       ) : (
         <div className="relative">
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search candidate by name, email or code…" autoComplete="off" aria-label="Search candidates" />
-          {(hits.length > 0 || busy) && (
+          {(shownHits.length > 0 || busy) && (
             <ul className="absolute z-20 mt-1 max-h-60 w-full overflow-auto rounded-md border bg-card text-sm shadow-lg">
               {busy && <li className="px-3 py-2 text-muted-foreground">Searching…</li>}
-              {hits.map((h) => (
+              {shownHits.map((h) => (
                 <li key={h.id}>
                   <button
                     type="button"

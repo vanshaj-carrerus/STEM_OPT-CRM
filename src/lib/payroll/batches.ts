@@ -556,3 +556,97 @@ export async function reconcileBatch(actor: SessionUser, batchId: string, raw: R
   await afterBatchChange(batchId, { actor, source: "ui" });
   return { batch: await loadBatch(batchId), result };
 }
+
+/* ------------------------- manual correction of batch details ------------------------- */
+
+const blankToUndef = (v: unknown) => (typeof v === "string" && v.trim() === "" ? undefined : v);
+export const batchDetailsSchema = z.object({
+  changeReason: z.string().trim().max(300).optional(),
+  payPeriodStart: z.preprocess(blankToUndef, dateOnly.optional()),
+  payPeriodEnd: z.preprocess(blankToUndef, dateOnly.optional()),
+  payDate: z.preprocess(blankToUndef, dateOnly.optional()),
+  companyRef: z.preprocess(blankToUndef, refField.optional()),
+  externalRef: z.preprocess(blankToUndef, refField.optional()), // Gusto payroll ID
+  payStatementRef: z.preprocess(blankToUndef, refField.optional()),
+  notes: z.string().trim().max(1000).optional(), // "" clears the notes
+  providerEvidenceNote: z.string().trim().max(1000).optional(),
+});
+export type BatchDetailsInput = z.input<typeof batchDetailsSchema>;
+
+/**
+ * Fix a batch BY HAND, with history. Pay period / company reference are content: only while the batch is editable, and
+ * they go through registerEdit (an approved batch drops back to Needs Review for a fresh approval by someone else).
+ * Notes and the provider references (Gusto payroll ID, pay-statement ref, evidence note) are bookkeeping, so they can be
+ * corrected at ANY stage — including after Processed — with a mandatory reason. Amounts and processed items never change
+ * here: use a linked correction batch for those.
+ */
+export async function updateBatchDetails(actor: SessionUser, batchId: string, raw: BatchDetailsInput) {
+  if (!can(actor, "payroll.prepare") && !can(actor, "payroll.reconcile") && !can(actor, "payroll.approve")) throw new ForbiddenError();
+  const parsed = batchDetailsSchema.safeParse(raw);
+  if (!parsed.success) throw new PayrollError(parsed.error.issues[0].message, 422, "validation");
+  const input = parsed.data;
+  const b = await loadBatch(batchId);
+  if (b.status === "voided") throw new PayrollError("A voided batch is a closed record.", 409, "not_editable");
+
+  const contentChange: Record<string, unknown> = {};
+  const meta: Record<string, unknown> = {};
+  const changes: Record<string, { from: string | null; to: string | null }> = {};
+  const note = (k: string, from: unknown, to: unknown) => (changes[k] = { from: from == null || from === "" ? null : String(from), to: to == null || to === "" ? null : String(to) });
+
+  const start = input.payPeriodStart ?? b.payPeriod.start;
+  const end = input.payPeriodEnd ?? b.payPeriod.end;
+  const payDate = input.payDate ?? b.payPeriod.payDate;
+  if (end < start) throw new PayrollError("The pay period end cannot be before its start.", 422, "validation");
+  if (start !== b.payPeriod.start || end !== b.payPeriod.end || payDate !== b.payPeriod.payDate) {
+    contentChange.payPeriod = { start, end, payDate };
+    note("payPeriod", `${b.payPeriod.start} – ${b.payPeriod.end} (pay ${b.payPeriod.payDate})`, `${start} – ${end} (pay ${payDate})`);
+  }
+  if (input.companyRef !== undefined && input.companyRef !== (b.companyRef ?? "")) {
+    contentChange.companyRef = input.companyRef;
+    note("companyRef", b.companyRef, input.companyRef);
+  }
+  if (input.externalRef !== undefined && input.externalRef !== (b.externalRef ?? "")) {
+    meta.externalRef = input.externalRef;
+    note("externalRef", b.externalRef, input.externalRef);
+  }
+  if (input.payStatementRef !== undefined && input.payStatementRef !== ((b as { payStatementRef?: string }).payStatementRef ?? "")) {
+    meta.payStatementRef = input.payStatementRef;
+    note("payStatementRef", (b as { payStatementRef?: string }).payStatementRef, input.payStatementRef);
+  }
+  if (input.notes !== undefined && input.notes !== (b.notes ?? "")) {
+    meta.notes = input.notes;
+    note("notes", b.notes, input.notes);
+  }
+  if (input.providerEvidenceNote !== undefined && input.providerEvidenceNote !== (b.providerEvidenceNote ?? "")) {
+    meta.providerEvidenceNote = input.providerEvidenceNote;
+    note("providerEvidenceNote", b.providerEvidenceNote, input.providerEvidenceNote);
+  }
+  if (!Object.keys(changes).length) throw new PayrollError("Nothing was changed.", 422, "validation");
+
+  const hasContent = Object.keys(contentChange).length > 0;
+  if (hasContent) {
+    if (!can(actor, "payroll.prepare")) throw new ForbiddenError("Changing the pay period or company reference needs payroll.prepare.");
+    if (!canEditBatch(b.status)) throw new PayrollError("The pay period and company reference are locked once a batch is submitted to Gusto. Create a linked correction batch instead.", 409, "not_editable");
+  }
+  const locked = !canEditBatch(b.status);
+  const reason = input.changeReason?.trim() ?? "";
+  if ((locked || b.status === "approved") && reason.length < 5) throw new PayrollError("Say why you are changing this (at least 5 characters).", 422, "reason_required");
+
+  if (hasContent) await registerEdit(actor, batchId, `Batch details edited (${Object.keys(contentChange).join(", ")})`);
+  try {
+    await PayrollBatch.updateOne({ _id: batchId }, { $set: { ...contentChange, ...meta } });
+  } catch (err) {
+    if ((err as { code?: number }).code === 11000) throw new PayrollError("Another batch already uses this Gusto payroll ID.", 409, "duplicate_external_ref");
+    throw err;
+  }
+  await audit({
+    actor, action: "update", entityType: "payroll_batch", entityId: batchId,
+    summary: `Edited batch details (${Object.keys(changes).join(", ")}) while ${b.status}`,
+    reason: reason || undefined,
+    before: Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, v.from])),
+    after: Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, v.to])),
+  });
+  await logSync({ kind: "evidence", message: `Batch details corrected by hand: ${Object.keys(changes).join(", ")}${reason ? ` — ${reason}` : ""}`, batchId, actorId: actor.id, source: "ui" });
+  if (hasContent) await afterBatchChange(batchId, { actor, source: "ui" });
+  return loadBatch(batchId);
+}

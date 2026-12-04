@@ -15,9 +15,9 @@ import { fmtDateTime, fmtDate } from "@/lib/payments/ui";
 import { availableCommands } from "@/lib/payments/commands";
 import { getPaymentDetail } from "@/lib/payments/queries";
 import { PaymentNotFoundError } from "@/lib/payments/errors";
-import { auditPayment } from "@/lib/payments/core";
 import { PaymentStatusBadge } from "@/modules/payments/status-badge";
 import { PaymentTimeline } from "@/modules/payments/timeline";
+import { AmendPaymentButton } from "@/modules/payments/amend-payment";
 import { CommandMenu } from "@/modules/payments/command-menu";
 import { ReceiptDownloadButton, ReceiptUploadForm } from "@/modules/payments/receipt-controls";
 import { RiaBanner } from "@/modules/payments/ria-banner";
@@ -44,7 +44,6 @@ export default async function PaymentDetailPage({ params }: { params: Promise<{ 
     throw e;
   }
   const p = d.payment;
-  await auditPayment(user, "read", { _id: id, candidateId: p.candidateId }, "Viewed payment");
 
   const decidedByMe = d.approvals.some((a) => a.approverId === user.id && a.round === p.approvalRound);
   const commands = availableCommands(user, p, { decidedByMe });
@@ -69,6 +68,7 @@ export default async function PaymentDetailPage({ params }: { params: Promise<{ 
             <PaymentStatusBadge status={p.status} />
             {p.highRisk && <Badge tone="warning">High risk · dual approval</Badge>}
             {p.beneficiaryMismatch && <Badge tone="danger">Beneficiary mismatch</Badge>}
+            {(p.amendmentCount ?? 0) > 0 && <Badge tone="info">Details corrected {p.amendmentCount}× — see timeline</Badge>}
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -78,6 +78,9 @@ export default async function PaymentDetailPage({ params }: { params: Promise<{ 
                 <Pencil className="h-4 w-4" /> Edit draft
               </Link>
             </Button>
+          )}
+          {p.status !== "draft" && p.status !== "cancelled" && (can(user, "payments.prepare") || can(user, "payments.submit") || can(user, "payments.reconcile")) && (
+            <AmendPaymentButton payment={{ id: p.id, providerReference: p.providerReference, paidAt: p.paidAt, reason: p.reason, invoiceRef: p.invoiceRef, payPeriodStart: p.payPeriodStart, payPeriodEnd: p.payPeriodEnd }} />
           )}
           {(p.status === "failed" || p.status === "cancelled") && can(user, "payments.prepare") && (
             <Button asChild variant="outline">

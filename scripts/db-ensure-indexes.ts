@@ -16,7 +16,8 @@ try {
 } catch {}
 
 const APPLY = process.argv.includes("--apply");
-const keyOf = (k: Record<string, unknown>) => JSON.stringify(Object.entries(k));
+type IndexInfo = { key?: Record<string, unknown>; unique?: boolean; partialFilterExpression?: unknown; name?: string; background?: boolean };
+const keyOf = (k: Record<string, unknown> | undefined) => JSON.stringify(Object.entries(k ?? {}));
 
 async function main() {
   const { connectDb } = await import("../src/lib/db/connect");
@@ -30,8 +31,8 @@ async function main() {
   for (const m of Object.values(mongoose.models)) {
     const name = m.collection.collectionName;
     const exists = (await mongoose.connection.db!.listCollections({ name }).toArray()).length > 0;
-    const actual = exists ? ((await m.collection.indexes()) as Record<string, any>[]) : [];
-    const declared = m.schema.indexes() as [Record<string, any>, Record<string, any>][];
+    const actual = exists ? ((await m.collection.indexes()) as IndexInfo[]) : [];
+    const declared = m.schema.indexes() as [Record<string, unknown>, IndexInfo][];
     for (const [key, opt] of declared) {
       if (Object.values(key).includes("text")) {
         if (actual.some((a) => a.key && "_fts" in a.key)) continue;
@@ -51,7 +52,7 @@ async function main() {
         continue;
       }
       try {
-        const { background: _bg, ...options } = opt; // eslint-disable-line @typescript-eslint/no-unused-vars
+        const { background: _bg, ...options } = opt;  
         await m.collection.createIndex(key as never, options as never);
         created++;
         console.log(`  created  ${label}`);

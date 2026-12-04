@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * GET /api/tasks?due=today|7d|overdue|awaiting_candidate|awaiting_employer|awaiting_dso|open|all
- *   &status=&ownerId=&category=&kind=&candidateId=&authType=&dueFrom=&dueTo=&page=&pageSize=
+ *   &status=&ownerId=&category=&kind=&candidateId=&authType=&employerId=&dueFrom=&dueTo=&page=&pageSize=
  * Scoped to the candidates the caller may access (same rule as candidate lists) and to the task categories their role may see.
  */
 export const GET = route(async (user, req: NextRequest) => {
@@ -28,6 +28,7 @@ export const GET = route(async (user, req: NextRequest) => {
     kind: sp.get("kind") || undefined,
     candidateId: sp.get("candidateId") || undefined,
     authType: sp.get("authType") || undefined,
+    employerId: sp.get("employerId") || undefined,
     dueFrom: dueFrom && isDateOnly(dueFrom) ? dueFrom : undefined,
     dueTo: dueTo && isDateOnly(dueTo) ? dueTo : undefined,
   };

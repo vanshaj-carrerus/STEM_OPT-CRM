@@ -1,6 +1,5 @@
 /** Cell clean-up applied to every imported value before it is mapped or stored. */
 
-// eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 /** Looks like a legitimate phone/number ("+1 (555) 010-2000", "-5"), which may start with + or -. */
 const NUMERICISH = /^[+-]?[\d\s().-]+$/;

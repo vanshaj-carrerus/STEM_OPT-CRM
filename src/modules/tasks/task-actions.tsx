@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useState, useTransition } from "react";
+import { useActionState, useState, useTransition } from "react";
 import { Plus } from "lucide-react";
 import { Button, type ButtonProps } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
@@ -10,8 +10,10 @@ import { MANUAL_STATUSES, STATUS_LABELS } from "@/lib/tasks/lifecycle";
 import {
   completeTaskAction,
   createTaskAction,
+  editTaskAction,
   noteTaskAction,
   reassignTaskAction,
+  rescheduleTaskAction,
   snoozeTaskAction,
   statusTaskAction,
   toggleChecklistAction,
@@ -27,6 +29,10 @@ export interface ActionTask {
   ownerId: string | null;
   checklist: { label: string; done: boolean }[];
   requiresEvidence: boolean;
+  description?: string;
+  priority?: string;
+  /** Manual tasks can be edited fully; system tasks keep their title (it comes from verified dates). */
+  manual?: boolean;
 }
 
 export interface OwnerOption {
@@ -62,10 +68,12 @@ function FormDialog({
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const [state, formAction] = useActionState<TaskFormState, FormData>(action, {});
-  useEffect(() => {
-    if (state.saved) setOpen(false);
-  }, [state]);
+  // close the dialog from inside the action (an event), not from an effect that sets state
+  const [state, formAction] = useActionState<TaskFormState, FormData>(async (prev, fd) => {
+    const next = await action(prev, fd);
+    if (next.saved) setOpen(false);
+    return next;
+  }, {});
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
@@ -144,6 +152,53 @@ export function TaskActions({ task, owners, canEdit }: { task: ActionTask; owner
             </Field>
             <Field label="Reason" htmlFor={`r-${task.id}`} required>
               <Textarea id={`r-${task.id}`} name="reason" required rows={2} maxLength={2000} />
+            </Field>
+          </FormDialog>
+
+          <FormDialog
+            label="Reschedule"
+            title="Reschedule task"
+            description="Move the internal due date earlier or later. The original date and every move are kept, and a regenerated schedule will not overwrite it. Official DSO deadlines are not changed."
+            action={rescheduleTaskAction}
+            hidden={{ id: task.id }}
+            submitLabel="Reschedule"
+          >
+            <Field label="New due date" htmlFor={`rd-${task.id}`} required>
+              <Input id={`rd-${task.id}`} type="date" name="newDueDate" required defaultValue={task.dueDate} />
+            </Field>
+            <Field label="Reason" htmlFor={`rr-${task.id}`} required>
+              <Textarea id={`rr-${task.id}`} name="reason" required rows={2} maxLength={300} />
+            </Field>
+          </FormDialog>
+
+          <FormDialog
+            label="Edit"
+            title="Edit task"
+            description={task.manual ? "Change the title, details or priority. The change is added to the task history." : "System-generated: the title comes from verified dates and stays fixed. You can change the details and priority."}
+            action={editTaskAction}
+            hidden={{ id: task.id }}
+            submitLabel="Save changes"
+            variant="ghost"
+          >
+            {task.manual && (
+              <Field label="Title" htmlFor={`et-${task.id}`} required>
+                <Input id={`et-${task.id}`} name="title" required minLength={3} maxLength={200} defaultValue={task.title} />
+              </Field>
+            )}
+            <Field label="Details" htmlFor={`ed-${task.id}`}>
+              <Textarea id={`ed-${task.id}`} name="description" rows={3} maxLength={4000} defaultValue={task.description ?? ""} />
+            </Field>
+            <Field label="Priority" htmlFor={`ep-${task.id}`}>
+              <Select id={`ep-${task.id}`} name="priority" defaultValue={task.priority ?? "normal"}>
+                {["low", "normal", "high", "urgent"].map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Why are you changing it? (optional)" htmlFor={`er-${task.id}`}>
+              <Input id={`er-${task.id}`} name="reason" maxLength={300} />
             </Field>
           </FormDialog>
 
@@ -233,7 +288,12 @@ export function Checklist({ taskId, items, editable }: { taskId: string; items: 
   const [state, setState] = useState(items);
   const [error, setError] = useState<string | undefined>();
   const [, start] = useTransition();
-  useEffect(() => setState(items), [items]);
+  // adopt new server data during render (React's recommended alternative to a syncing effect)
+  const [seen, setSeen] = useState(items);
+  if (items !== seen) {
+    setSeen(items);
+    setState(items);
+  }
   return (
     <div>
       <ul className="space-y-1">

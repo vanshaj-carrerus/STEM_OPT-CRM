@@ -6,7 +6,7 @@ import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
-import { Field, FormAlert, Input, Select, SubmitButton, Textarea } from "@/components/ui/form";
+import { Field, FormAlert, Input, Select, SubmitButton } from "@/components/ui/form";
 import { PAYMENT_TYPES, PAYMENT_TYPE_LABELS } from "@/lib/payments/rules";
 import { COMMON_CURRENCIES, formatMinor } from "@/lib/payments/money";
 import { createPaymentAction, previewRiskAction, updatePaymentAction, type PaymentFormState } from "@/app/(app)/payments/actions";

@@ -54,6 +54,9 @@ export const PERMISSIONS = [
   "reports.view",
   "reports.export",
   "audit.view",
+  "retention.view", // retention report + legal holds (read)
+  "legalhold.manage", // place / release legal holds
+  "retention.dispose", // permanently dispose of eligible documents (never payroll/payment records)
 
   "admin.users",
   "admin.settings",
@@ -138,6 +141,8 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "emergency.view",
     "emergency.override",
     "audit.view",
+    "retention.view",
+    "legalhold.manage",
   ],
   compliance_associate: [...complianceBase, "documents.verify"],
   payroll_preparer: [
@@ -202,6 +207,7 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "payments.view",
     "reports.view",
     "audit.view",
+    "retention.view",
   ],
   candidate_portal: [],
 };

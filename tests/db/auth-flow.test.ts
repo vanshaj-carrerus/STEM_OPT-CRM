@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
 import { clearCollections, startTestDb, stopTestDb } from "../helpers/db";
 
 /**
@@ -695,7 +696,6 @@ describe("session management", () => {
 /* ================================ UNAUTHORIZED API ACCESS ================================ */
 
 describe("protected API routes and the proxy gate", () => {
-  const { NextRequest } = require("next/server") as typeof import("next/server");
   const req = (path: string) => new NextRequest(`http://localhost${path}`);
 
   async function callTasks() {

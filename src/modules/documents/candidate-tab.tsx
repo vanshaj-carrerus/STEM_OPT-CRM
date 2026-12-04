@@ -1,8 +1,9 @@
 import { notFound } from "next/navigation";
+import { EditDocumentDetails } from "./edit-details";
+import { DOCUMENT_TYPES } from "@/lib/documents/types";
 import { Lock } from "lucide-react";
 import { loadCandidateFor, requirePage } from "@/lib/auth/guard";
 import { can } from "@/lib/rbac/can";
-import { audit } from "@/lib/audit";
 import { connectDb } from "@/lib/db/connect";
 import { Employer } from "@/lib/db/models/employer";
 import { userNameMap } from "@/lib/users/directory";
@@ -21,6 +22,9 @@ import { UploadForm } from "./upload-form";
 const fmtSize = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 const day = (iso: string) => formatDate(iso.slice(0, 10));
 
+/** Non-restricted types a mis-filed document can be moved between (payroll/tax types are never re-classified). */
+const EDITABLE_TYPE_OPTIONS = DOCUMENT_TYPES.filter((t) => !isRestrictedType(t.key)).map((t) => ({ value: t.key, label: t.label }));
+
 export async function CandidateDocumentsTab({ candidateId }: CandidateTabProps) {
   const user = await requirePage("documents.view");
   const candidate = await loadCandidateFor(user, candidateId);
@@ -34,7 +38,6 @@ export async function CandidateDocumentsTab({ candidateId }: CandidateTabProps) 
   const employerNames = new Map(employerRows.map((e) => [e._id, e.legalName]));
   const names = await userNameMap(groups.flatMap((g) => [g.latest, ...g.history]).flatMap((d) => [d.uploadedBy, d.reviewerId]));
 
-  await audit({ actor: user, action: "read", entityType: "document", candidateId, summary: "Viewed candidate documents" });
 
   const today = todayIn(user.timezone);
   const canDownload = can(user, "documents.download");
@@ -158,7 +161,16 @@ export async function CandidateDocumentsTab({ candidateId }: CandidateTabProps) 
                     <span className="font-medium">Reviewer note:</span> {d.reviewNote}
                   </p>
                 )}
-                {canDownload && (
+                {!d.purged && (can(user, "documents.upload") || can(user, "documents.verify")) && (
+                  <div>
+                    <EditDocumentDetails
+                      doc={{ id: d.id, type: d.type, title: d.title, issueDate: d.issueDate, expiryDate: d.expiryDate, restricted: d.restricted || isRestrictedType(d.type) }}
+                      typeOptions={EDITABLE_TYPE_OPTIONS}
+                    />
+                  </div>
+                )}
+                {d.purged && <p className="rounded-md bg-muted/50 px-3 py-2 text-xs">This file was disposed of under the retention policy. Only its record remains.</p>}
+                {canDownload && !d.purged && (
                   <div className="flex flex-wrap gap-2">
                     <DownloadButton documentId={d.id} />
                     {d.previewable && <DownloadButton documentId={d.id} inline />}
@@ -214,7 +226,7 @@ function HistoryRow({ h, names, canDownload, today }: { h: DocumentView; names: 
       </div>
       <div className="flex items-center gap-2">
         {h.verification === "pending_review" ? <Badge tone="neutral">Superseded</Badge> : <DocStatusBadge status={displayStatus(h, today)} />}
-        {canDownload && <DownloadButton documentId={h.id} />}
+        {h.purged ? <Badge tone="neutral">Disposed</Badge> : canDownload && <DownloadButton documentId={h.id} />}
       </div>
     </li>
   );

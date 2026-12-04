@@ -29,7 +29,7 @@ import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Compliance calendar" };
 
-type SP = { view?: string; date?: string; ownerId?: string; category?: string; authType?: string; status?: string; due?: string };
+type SP = { view?: string; date?: string; ownerId?: string; category?: string; authType?: string; employerId?: string; status?: string; due?: string; dueFrom?: string; dueTo?: string };
 
 const VIEWS: { key: CalendarView; label: string }[] = [
   { key: "month", label: "Month" },
@@ -96,11 +96,13 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       user,
       {
         due: duePreset,
-        dueFrom: duePreset ? undefined : from,
-        dueTo: duePreset ? undefined : to,
+        // a dashboard preset lists across all dates, narrowed only by an explicit dashboard date range
+        dueFrom: duePreset ? (sp.dueFrom && isDateOnly(sp.dueFrom) ? sp.dueFrom : undefined) : from,
+        dueTo: duePreset ? (sp.dueTo && isDateOnly(sp.dueTo) ? sp.dueTo : undefined) : to,
         ownerId: sp.ownerId || undefined,
         category: (TASK_CATEGORIES as readonly string[]).includes(sp.category ?? "") ? (sp.category as (typeof TASK_CATEGORIES)[number]) : undefined,
         authType: canSeeImmigration ? sp.authType || undefined : undefined,
+        employerId: canSeeImmigration ? sp.employerId || undefined : undefined,
         status: sp.status || undefined,
       },
       { pageSize: 1000, today },

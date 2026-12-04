@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { loadCandidateFor, requirePage } from "@/lib/auth/guard";
 import { can } from "@/lib/rbac/can";
-import { audit } from "@/lib/audit";
 import { candidatePayroll, listPayrollOwners } from "@/lib/payroll/queries";
 import type { EmergencyStatus, PayrollStatus, ReconciliationStatus } from "@/lib/payroll/rules";
 import { formatCents } from "@/lib/payroll/money";
@@ -23,7 +22,6 @@ export async function CandidatePayrollTab({ candidateId }: CandidateTabProps) {
   if (!candidate) return <EmptyState title="Candidate not found" />;
 
   const { history, emergencies } = await candidatePayroll(user, candidateId);
-  await audit({ actor: user, action: "read", entityType: "payroll_history", entityId: candidateId, candidateId, summary: "Viewed candidate payroll tab" });
 
   const showAmounts = can(user, "payroll.amounts.view");
   const canMap = can(user, "payroll.prepare");

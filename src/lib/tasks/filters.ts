@@ -24,6 +24,8 @@ export interface TaskFilters {
   candidateId?: string;
   /** Candidate authorization type (needs immigration.view). Resolved to candidate ids by the caller. */
   authType?: string;
+  /** Candidate current employer (needs immigration.view). Resolved to candidate ids by the caller, like authType. */
+  employerId?: string;
   /** Inclusive date-only range (calendar views). */
   dueFrom?: DateOnly;
   dueTo?: DateOnly;
@@ -124,6 +126,8 @@ export interface MatchContext {
   scope: TaskScope;
   /** candidateId -> authType, only needed when filtering by authType. */
   candidateAuthType?: ReadonlyMap<string, string>;
+  /** candidateId -> current employer id, only needed when filtering by employerId. */
+  candidateEmployer?: ReadonlyMap<string, string | null | undefined>;
 }
 
 type Matchable = Pick<ITask, "candidateId" | "category" | "ownerId" | "createdBy" | "status" | "dueDate" | "kind">;
@@ -142,6 +146,9 @@ export function matchesTask(t: Matchable, f: TaskFilters, ctx: MatchContext): bo
   if (f.candidateId && t.candidateId !== f.candidateId) return false;
   if (f.authType) {
     if (!t.candidateId || ctx.candidateAuthType?.get(t.candidateId) !== f.authType) return false;
+  }
+  if (f.employerId) {
+    if (!t.candidateId || ctx.candidateEmployer?.get(t.candidateId) !== f.employerId) return false;
   }
   return true;
 }
@@ -181,7 +188,7 @@ export function computeWidgetCounts(tasks: Matchable[], ctx: MatchContext, extra
 
 /* ------------------------------- mongo ------------------------------- */
 
-/** Mongo query equivalent of `matchesTask` (scope + filters). `candidateIdsForAuth` is the pre-resolved authType set. */
+/** Mongo query equivalent of `matchesTask` (scope + filters). `candidateIdsForAuth` is the pre-resolved candidate set for authType + employerId. */
 export function buildTaskQuery(f: TaskFilters, ctx: Pick<MatchContext, "today" | "scope">, candidateIdsForAuth?: string[]) {
   const { scope } = ctx;
   const spec = resolveSpec(f, ctx.today);
@@ -205,6 +212,6 @@ export function buildTaskQuery(f: TaskFilters, ctx: Pick<MatchContext, "today" |
   if (f.category) and.push({ category: f.category });
   if (f.kind) and.push({ kind: f.kind });
   if (f.candidateId) and.push({ candidateId: f.candidateId });
-  if (f.authType) and.push({ candidateId: { $in: candidateIdsForAuth ?? [] } });
+  if (f.authType || f.employerId) and.push({ candidateId: { $in: candidateIdsForAuth ?? [] } });
   return { $and: and };
 }

@@ -9,7 +9,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { FormAlert, Input, Select } from "@/components/ui/form";
 import { EmptyState, Table, TableWrap, TD, TH, THead, TR } from "@/components/ui/table";
 import { FIELD_BY_KEY, IMPORT_FIELDS } from "@/lib/import/fields";
-import { ROW_STATUSES, ROW_STATUS_LABELS, type CommitSummary, type DuplicateHandling, type PreviewResponse, type RowStatus } from "@/lib/import/types";
+import { ROW_STATUS_LABELS, type CommitSummary, type DuplicateHandling, type PreviewResponse, type RowStatus } from "@/lib/import/types";
 
 const TONE: Record<RowStatus, Tone> = {
   valid: "success",

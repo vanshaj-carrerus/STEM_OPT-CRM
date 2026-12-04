@@ -29,6 +29,10 @@ export interface IDocument {
   restricted: boolean; // requires sensitive.tax.view
   scan: { ok: boolean; engine: string };
   uploadedBy: string;
+  /** Retention disposition: the encrypted file is deleted, this metadata row stays as a tombstone (never silently removed). */
+  purgedAt?: Date | null;
+  purgedBy?: string | null;
+  purgeReason?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -56,6 +60,9 @@ const schema = makeSchema<IDocument>({
   restricted: { type: Boolean, default: false },
   scan: { ok: Boolean, engine: String },
   uploadedBy: { type: String, required: true },
+  purgedAt: { type: Date, default: null, index: true },
+  purgedBy: { type: String, default: null },
+  purgeReason: String,
 });
 schema.index({ groupId: 1, version: 1 }, { unique: true });
 schema.index({ candidateId: 1, isLatest: 1, type: 1 });

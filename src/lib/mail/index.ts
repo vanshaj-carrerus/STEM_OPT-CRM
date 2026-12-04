@@ -132,3 +132,23 @@ export function codeEmailHtml(p: { title: string; name: string; code: string; mi
 <p style="margin:0;">&copy; ${year} CUS Tech. All rights reserved.</p></td></tr>
 </table></body></html>`;
 }
+
+/** Branded invitation e-mail with a "set your password" button (the link can be opened more than once until it expires). */
+export function inviteEmailHtml(p: { name: string; inviter: string; url: string; days: number }) {
+  const year = new Date().getFullYear();
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>You're invited</title></head>
+<body style="margin:0;padding:0;background-color:#f4f4f4;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#333333;">
+<table role="presentation" style="border-collapse:collapse;width:100%;max-width:600px;margin:20px auto;background:#ffffff;border-radius:8px;box-shadow:0 2px 4px rgba(0,0,0,0.1);">
+<tr><td style="background:#2f4bc0;color:#ffffff;padding:20px;text-align:center;border-radius:8px 8px 0 0;"><h1 style="margin:0;font-size:20px;">You&#39;re invited to the Compliance CRM</h1></td></tr>
+<tr><td style="padding:30px;text-align:center;">
+<p style="margin:0 0 15px;line-height:1.5;">Hello ${escapeHtml(p.name || "there")},</p>
+<p style="margin:0 0 20px;line-height:1.5;">${escapeHtml(p.inviter)} invited you to the Compliance CRM. Set your password to get started.</p>
+<a href="${escapeHtml(p.url)}" style="display:inline-block;background:#2f4bc0;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:6px;font-weight:600;">Set your password</a>
+<p style="margin:20px 0 8px;line-height:1.5;font-size:13px;color:#555555;">This link is valid for ${p.days} days and can be opened more than once until then. After setting a password you sign in with a 6-digit code sent to this email address.</p>
+<p style="margin:0;line-height:1.5;font-size:12px;color:#777777;word-break:break-all;">If the button does not work, copy this link:<br>${escapeHtml(p.url)}</p>
+</td></tr>
+<tr><td style="padding:20px;text-align:center;font-size:12px;color:#666666;background:#f4f4f4;border-radius:0 0 8px 8px;">
+<p style="margin:0 0 8px;">If you were not expecting this invitation, ignore this email.</p>
+<p style="margin:0;">&copy; ${year} CUS Tech. All rights reserved.</p></td></tr>
+</table></body></html>`;
+}

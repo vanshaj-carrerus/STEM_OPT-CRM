@@ -14,6 +14,8 @@ const schema = z.object({
   /** Alias of EMAIL_PASS (either name works; EMAIL_PASS wins if both are set). */
   EMAIL_PASSWORD: z.preprocess((v) => (v === "" ? undefined : v), z.string().min(1).optional()),
   DOCS_DIR: z.string().default("./.data/documents"),
+  /** Where encrypted documents live: "local" (disk) or "mongo" (GridFS). Default: mongo on Vercel, local elsewhere. */
+  STORAGE_DRIVER: z.preprocess((v) => (v === "" ? undefined : v), z.enum(["local", "mongo"]).optional()),
   SEED_ADMIN_EMAIL: z.string().email().optional(),
   /** First Super Admin password — any non-empty value is accepted (no complexity rules for the system admin). */
   SEED_ADMIN_PASSWORD: z.preprocess((v) => (v === "" ? undefined : v), z.string().min(1).optional()),

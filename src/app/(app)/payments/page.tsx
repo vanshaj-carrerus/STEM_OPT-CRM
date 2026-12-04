@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { PAYMENT_STATUSES, PAYMENT_STATUS_LABELS, PAYMENT_TYPES, PAYMENT_TYPE_LABELS } from "@/lib/payments/rules";
 import { COMMON_CURRENCIES } from "@/lib/payments/money";
 import { listPayments, paymentsDashboard, type PaymentFilters } from "@/lib/payments/queries";
+import { resolveFilteredCandidateIds, sanitizeDashboardFilters } from "@/lib/dashboard/filters";
 import { PaymentTable } from "@/modules/payments/payment-table";
 import { RiaBanner } from "@/modules/payments/ria-banner";
 import { CandidatePicker } from "@/modules/payments/candidate-picker";
@@ -31,7 +32,11 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
   const canApprove = can(user, "payments.approve");
   const view = (VIEWS.find((v) => v.key === sp.view && (v.key !== "approvals" || canApprove))?.key ?? "all") as PaymentFilters["view"];
 
+  // dashboard filters (owner / employer / authorization) arrive as query params from the dashboard tiles
+  const df = sanitizeDashboardFilters(user, sp);
+  const candidateIds = await resolveFilteredCandidateIds(user, df);
   const filters: PaymentFilters = {
+    candidateIds,
     view,
     candidateId: sp.candidateId || undefined,
     type: sp.type || undefined,
@@ -45,8 +50,8 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
   };
   const [{ rows, total, page, pageSize }, dash, mine] = await Promise.all([
     listPayments(user, filters),
-    paymentsDashboard(user),
-    canApprove ? listPayments(user, { view: "approvals", pageSize: 1 }) : Promise.resolve({ total: 0 }),
+    paymentsDashboard(user, { candidateIds, from: df.from, to: df.to }),
+    canApprove ? listPayments(user, { view: "approvals", pageSize: 1, candidateIds, from: df.from, to: df.to }) : Promise.resolve({ total: 0 }),
   ]);
   const candidate = filters.candidateId ? await loadCandidateFor(user, filters.candidateId) : null;
   const pages = Math.max(1, Math.ceil(total / pageSize));
