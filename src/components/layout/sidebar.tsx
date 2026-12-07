@@ -9,6 +9,9 @@ import { NAV } from "./nav-config";
 /** `allowed` is the list of nav hrefs this user may see (computed on the server from RBAC). */
 export function Sidebar({ allowed }: { allowed: string[] }) {
   const pathname = usePathname();
+  // the most specific matching item wins, so /payments/add highlights "Add payment" and not "Ria & wire payments" too
+  const matches = (href: string) => pathname === href || pathname.startsWith(href + "/");
+  const bestHref = allowed.filter(matches).sort((a, b) => b.length - a.length)[0];
   const groups = NAV.map((g) => ({ ...g, items: g.items.filter((i) => allowed.includes(i.href)) })).filter(
     (g) => g.items.length > 0,
   );
@@ -28,7 +31,7 @@ export function Sidebar({ allowed }: { allowed: string[] }) {
             )}
             <ul className="space-y-0.5">
               {g.items.map((item) => {
-                const active = pathname === item.href || pathname.startsWith(item.href + "/");
+                const active = item.href === bestHref;
                 return (
                   <li key={item.href}>
                     <Link

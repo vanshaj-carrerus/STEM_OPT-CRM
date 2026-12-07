@@ -66,9 +66,9 @@ describe("approval SoD and dual control", () => {
 
     const approver1 = await actor("finance_approver", "ap1");
     const approver2 = await actor("finance_approver", "ap2");
-    const admin = await actor("super_admin", "op1"); // same user id as requester but with approve rights
-    await expect(svc.approvePayment(admin, id)).rejects.toThrow(/cannot approve/);
     expect(op.id).toBe("op1");
+    const requesterApprover = await actor("finance_approver", "op1"); // same user id as the requester, non-admin → still blocked
+    await expect(svc.approvePayment(requesterApprover, id)).rejects.toThrow(/cannot approve/);
 
     const r1 = await svc.approvePayment(approver1, id);
     expect(r1.finalized).toBe(false);
@@ -94,6 +94,109 @@ describe("approval SoD and dual control", () => {
     await expect(ex.reconcilePayment(a1, id, rec)).rejects.toThrow(/reconciler/);
     const done = await ex.reconcilePayment(other, id, rec);
     expect(done.status).toBe("reconciled");
+  });
+
+  it("a Super Admin alone can take a high-risk payment through every stage (no separation-of-duties limits)", async () => {
+    const { paymentInputSchema } = await import("@/lib/payments/schema");
+    const svc = await import("@/lib/payments/service");
+    const ex = await import("@/lib/payments/execution");
+    const { Payment } = await import("@/lib/db/models/payment");
+    const { PaymentReceipt } = await import("@/lib/db/models/payment-receipt");
+    const cid = await seedCandidate();
+    const admin = await actor("super_admin", "root1");
+    const { payment } = await svc.createPayment(admin, paymentInputSchema.parse(input(cid, { amount: "9000.00" })));
+    const id = payment._id;
+    await svc.submitForApproval(admin, id);
+    expect((await Payment.findById(id).lean<{ requiredApprovals: number }>())!.requiredApprovals).toBe(2);
+
+    const r = await svc.approvePayment(admin, id); // own payment + dual approval required → still final
+    expect(r.finalized).toBe(true);
+    await ex.recordSubmission(admin, id, { providerReference: "RIA-ADMIN-0001" });
+    await ex.markProcessing(admin, id);
+    await PaymentReceipt.create({ paymentId: id, candidateId: cid, kind: "receipt", objectKey: "x/y", fileName: "r.pdf", contentType: "application/pdf", sizeBytes: 1, sha256: "b".repeat(64), uploadedBy: "root1" });
+    await ex.markPaid(admin, id);
+    const done = await ex.reconcilePayment(admin, id, { statementRef: "STMT-ADMIN", settledAmount: "9000.00" });
+    expect(done.status).toBe("reconciled");
+  });
+
+  it("a Super Admin can move a payment from ANY status to ANY other, with a reason; operators cannot", async () => {
+    const { paymentInputSchema } = await import("@/lib/payments/schema");
+    const svc = await import("@/lib/payments/service");
+    const ex = await import("@/lib/payments/execution");
+    const { Payment } = await import("@/lib/db/models/payment");
+    const { PaymentEvent } = await import("@/lib/db/models/payment-event");
+    const { PaymentReceipt } = await import("@/lib/db/models/payment-receipt");
+    const cid = await seedCandidate();
+    const admin = await actor("super_admin", "root1");
+    const { payment } = await svc.createPayment(admin, paymentInputSchema.parse(input(cid)));
+    const id = payment._id;
+    await svc.submitForApproval(admin, id);
+    await svc.approvePayment(admin, id);
+    await ex.recordSubmission(admin, id, { providerReference: "RIA-OVR-0001" });
+    await PaymentReceipt.create({ paymentId: id, candidateId: cid, kind: "receipt", objectKey: "x/y", fileName: "r.pdf", contentType: "application/pdf", sizeBytes: 1, sha256: "c".repeat(64), uploadedBy: "root1" });
+    await ex.markPaid(admin, id);
+    await ex.reconcilePayment(admin, id, { statementRef: "STMT-OVR", settledAmount: "100.00" });
+    const status = async () => (await Payment.findById(id).lean<{ status: string; reconciledAt?: Date | null; paidAt?: Date | null }>())!;
+
+    // the reported case: Reconciled → Paid
+    await ex.overridePaymentStatus(admin, id, "paid", "Reconciled by mistake");
+    let row = await status();
+    expect(row.status).toBe("paid");
+    expect(row.reconciledAt).toBeNull();
+    expect(row.paidAt).toBeTruthy();
+    // and any other direction: back to approved, to cancelled, out of the terminal cancelled state, straight to reconciled
+    await ex.overridePaymentStatus(admin, id, "approved", "Re-do the transfer");
+    expect((await status()).paidAt).toBeNull();
+    await ex.overridePaymentStatus(admin, id, "cancelled", "Entered in error");
+    await ex.overridePaymentStatus(admin, id, "draft", "Needs to be redone");
+    await ex.overridePaymentStatus(admin, id, "reconciled", "Verified offline");
+    row = await status();
+    expect(row.status).toBe("reconciled");
+    expect(row.reconciledAt).toBeTruthy();
+    expect(await PaymentEvent.countDocuments({ paymentId: id, "meta.override": true })).toBe(5);
+
+    await expect(ex.overridePaymentStatus(admin, id, "reconciled", "same status")).rejects.toThrow(/already/);
+    await expect(ex.overridePaymentStatus(admin, id, "paid", "no")).rejects.toThrow(/reason/i);
+    await expect(ex.overridePaymentStatus(await actor("finance_operator", "op1"), id, "paid", "operator tries it")).rejects.toThrow();
+  });
+
+  it("a deleted payment disappears everywhere, is restorable, and is purged after 7 days (audit record stays)", async () => {
+    const { paymentInputSchema } = await import("@/lib/payments/schema");
+    const svc = await import("@/lib/payments/service");
+    const del = await import("@/lib/payments/deletion");
+    const q = await import("@/lib/payments/queries");
+    const { Payment } = await import("@/lib/db/models/payment");
+    const { PaymentEvent } = await import("@/lib/db/models/payment-event");
+    const { AuditEvent } = await import("@/lib/db/models/audit");
+    const cid = await seedCandidate();
+    const admin = await actor("super_admin", "root1");
+    const { payment } = await svc.createPayment(admin, paymentInputSchema.parse(input(cid)));
+    const id = payment._id;
+
+    await expect(del.deletePayment(await actor("finance_operator", "op1"), id, "operator tries it")).rejects.toThrow();
+    await expect(del.deletePayment(admin, id, "no")).rejects.toThrow(/reason/i);
+    await del.deletePayment(admin, id, "Entered by mistake");
+
+    expect((await q.listPayments(admin, {})).total).toBe(0); // gone from the ledger
+    expect((await q.candidateLedger(admin, cid)).rows).toHaveLength(0);
+    await expect(svc.submitForApproval(admin, id)).rejects.toThrow(); // workflow actions can't touch it
+    const bin = await q.listPayments(admin, { view: "deleted" });
+    expect(bin.total).toBe(1);
+    expect(bin.rows[0].deleteReason).toBe("Entered by mistake");
+    expect((await q.getPaymentDetail(admin, id)).payment.deletedAt).toBeTruthy();
+    expect((await q.listPayments(await actor("finance_operator", "op1"), { view: "deleted" })).total).toBe(0);
+
+    await del.restorePayment(admin, id);
+    expect((await q.listPayments(admin, {})).total).toBe(1);
+
+    // purge: nothing happens inside the 7-day window, everything goes after it
+    await del.deletePayment(admin, id, "Deleting again");
+    expect(await del.purgeDeletedPayments()).toBe(0);
+    const eightDays = new Date(Date.now() + 8 * 86_400_000);
+    expect(await del.purgeDeletedPayments(eightDays)).toBe(1);
+    expect(await Payment.collection.countDocuments({ _id: id as never })).toBe(0);
+    expect(await PaymentEvent.collection.countDocuments({ paymentId: id })).toBe(0);
+    expect(await AuditEvent.countDocuments({ entityType: "payment", entityId: id, action: "delete" })).toBeGreaterThanOrEqual(2); // kept
   });
 
   it("paid is refused without a reference and evidence", async () => {

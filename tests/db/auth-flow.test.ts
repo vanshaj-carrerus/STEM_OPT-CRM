@@ -151,7 +151,7 @@ describe("login with email + password, then emailed OTP", () => {
     expect(row!.tokenHash).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it("a correct code signs in: a NEW active session is issued (token rotated), limited to 12h absolute / 30 min idle", async () => {
+  it("a correct code signs in: a NEW active session is issued (token rotated), limited to 24h absolute / 24h idle", async () => {
     const u = await makeUser();
     await login("alice@example.com", GOOD);
     const otpToken = h.store.get(COOKIE)!;
@@ -163,8 +163,8 @@ describe("login with email + password, then emailed OTP", () => {
     expect(user?.id).toBe(String(u._id));
     const row = await M.Session.findOne({ userId: u._id, stage: "active" }).lean();
     const now = Date.now();
-    expect(Math.abs(row!.expiresAt.getTime() - (now + 12 * 3600_000))).toBeLessThan(60_000);
-    expect(Math.abs(row!.idleExpiresAt.getTime() - (now + 30 * 60_000))).toBeLessThan(60_000);
+    expect(Math.abs(row!.expiresAt.getTime() - (now + 24 * 3600_000))).toBeLessThan(60_000);
+    expect(Math.abs(row!.idleExpiresAt.getTime() - (now + 24 * 3600_000))).toBeLessThan(60_000);
     expect(await M.Session.countDocuments({ userId: u._id, stage: "otp" })).toBe(0); // the OTP-stage row is gone
     expect((await M.User.findById(u._id).lean())!.lastLoginAt).toBeInstanceOf(Date);
   });
@@ -619,14 +619,14 @@ describe("changing your own password", () => {
 /* ================================ SESSIONS ================================ */
 
 describe("session management", () => {
-  it("an ABSOLUTE session lifetime of 12 hours is enforced", async () => {
+  it("an ABSOLUTE session lifetime of 24 hours is enforced", async () => {
     const u = await makeUser();
     await signIn();
     await M.Session.updateOne({ userId: String(u._id), stage: "active" }, { $set: { expiresAt: new Date(Date.now() - 1000), idleExpiresAt: new Date(Date.now() + 1800_000) } });
-    expect(await sessionMod.getSessionUser()).toBeNull(); // idle time is irrelevant once the 12 h are over
+    expect(await sessionMod.getSessionUser()).toBeNull(); // idle time is irrelevant once the 24 h are over
   });
 
-  it("the 30-minute IDLE timeout is enforced", async () => {
+  it("the 24-hour IDLE timeout is enforced", async () => {
     const u = await makeUser();
     await signIn();
     await M.Session.updateOne({ userId: String(u._id), stage: "active" }, { $set: { idleExpiresAt: new Date(Date.now() - 1000) } });

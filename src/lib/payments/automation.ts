@@ -7,9 +7,6 @@ import { PaymentError } from "./errors";
 import { loadPaymentFor } from "./core";
 import { recordSubmission } from "./execution";
 
-export const RIA_DISABLED_BANNER =
-  "Ria automated transfers are disabled until Ria's business-use approval and API access are confirmed; using manual reference tracking.";
-
 /** Settings-driven switch (Admin → Integrations → Ria). */
 export async function riaAutomationEnabled(): Promise<boolean> {
   const s = await getSetting("integrations.ria");

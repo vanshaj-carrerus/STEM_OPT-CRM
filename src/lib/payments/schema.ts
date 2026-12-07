@@ -4,6 +4,7 @@ import { PAYMENT_TYPES, type PaymentType } from "./rules";
 import { MoneyError, assertCurrency, convertMinor, normalizeRate, parseAmountToMinor } from "./money";
 import { cardNumberError, validateDestinationReference, validateProviderReference } from "./destination";
 import { PaymentError } from "./errors";
+import { parseReminderOffsets } from "./reminder-rules";
 
 const emptyToUndef = (v: unknown) => (typeof v === "string" && v.trim() === "" ? undefined : v);
 const opt = <T extends z.ZodType>(s: T) => z.preprocess(emptyToUndef, s.optional());
@@ -28,6 +29,9 @@ export const paymentInputSchema = z.object({
   providerReference: opt(z.string().trim().max(64)),
   linkedPaymentId: opt(z.string().max(60)),
   retryOf: opt(z.string().max(60)),
+  /** Optional payment follow-up date (YYYY-MM-DD) and "days before" schedule, e.g. "7,3,1,0". */
+  reminderDate: opt(z.string().max(10)),
+  reminderOffsets: opt(z.union([z.string().max(100), z.array(z.number())]).transform((v) => (Array.isArray(v) ? v.join(",") : v))),
 });
 export type PaymentInput = z.infer<typeof paymentInputSchema>;
 
@@ -51,6 +55,8 @@ export interface BuiltPaymentFields {
   providerReference: string | null;
   linkedPaymentId: string | null;
   retryOf: string | null;
+  reminderDate: string | null;
+  reminderOffsets: number[];
 }
 
 /**
@@ -128,6 +134,16 @@ export function buildPaymentFields(input: PaymentInput, now: Date = new Date()):
     fail("payPeriodEnd", "Period end is before period start");
   }
 
+  let reminderDate: string | null = null;
+  let reminderOffsets: number[] = [];
+  if (input.reminderDate !== undefined) {
+    if (!isDateOnly(input.reminderDate)) fail("reminderDate", "Use a valid date (YYYY-MM-DD)");
+    else reminderDate = input.reminderDate;
+    const o = parseReminderOffsets(input.reminderOffsets);
+    if (!o.ok) fail("reminderOffsets", o.error);
+    else reminderOffsets = o.offsets;
+  }
+
   const dest = validateDestinationReference(input.recipientDestination);
   if (!dest.ok) fail("recipientDestination", dest.error ?? "Invalid destination reference");
 
@@ -169,6 +185,8 @@ export function buildPaymentFields(input: PaymentInput, now: Date = new Date()):
     providerReference,
     linkedPaymentId: input.linkedPaymentId ?? null,
     retryOf: input.retryOf ?? null,
+    reminderDate,
+    reminderOffsets,
   };
 }
 

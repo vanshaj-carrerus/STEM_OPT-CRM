@@ -55,11 +55,7 @@ export interface RiaAdapter {
 }
 
 export class RiaAutomationDisabledError extends Error {
-  status = 409;
-  constructor(message = "Ria automated transfers are disabled until Ria's business-use approval and API access are confirmed; using manual reference tracking.") {
-    super(message);
-    this.name = "RiaAutomationDisabledError";
-  }
+  status = 409
 }
 
 /** No network, no side effects. Quotes are computed from a rate a human typed in; submit/status need a human. */

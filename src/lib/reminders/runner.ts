@@ -1,4 +1,5 @@
 import { connectDb } from "@/lib/db/connect";
+import { purgeDeletedPayments } from "@/lib/payments/deletion";
 import { Setting } from "@/lib/db/models/misc";
 import { env } from "@/lib/env";
 import { sendMail } from "@/lib/mail";
@@ -45,6 +46,8 @@ export interface RunSummary {
   emergenciesEscalated?: number;
   /** Candidates whose milestones / clearance / risk flags were re-derived (expired authorizations revoke clearance). */
   schedulesRefreshed?: number;
+  /** Payments deleted more than 7 days ago that were permanently removed. */
+  paymentsPurged?: number;
 }
 
 const STALE_PENDING_MS = 30 * 60_000;
@@ -96,6 +99,12 @@ async function run(opts: RunOptions): Promise<RunSummary> {
   }
 
   try {
+    summary.paymentsPurged = await purgeDeletedPayments(now);
+  } catch (e) {
+    log(`deleted-payment purge step failed: ${errMsg(e)}`);
+  }
+
+  try {
     summary.emergenciesEscalated = await escalateStaleEmergencies(now);
   } catch (e) {
     log(`emergency escalation step failed: ${errMsg(e)}`);
@@ -134,7 +143,11 @@ async function run(opts: RunOptions): Promise<RunSummary> {
 
   const [users, tasks] = await Promise.all([
     User.find({}).select("name email role active teamLeadId timezone").lean<IUser[]>(),
-    Task.find({ status: { $in: OPEN_TASK_STATUSES }, dueDate: { $lte: horizon } }).lean<ITask[]>(),
+    // tasks with their own schedule (payment reminders) are also fetched when that schedule starts before the global horizon
+    Task.find({
+      status: { $in: OPEN_TASK_STATUSES },
+      $or: [{ dueDate: { $lte: horizon } }, { "meta.reminderOffsets.0": { $exists: true }, dueDate: { $lte: addDays(utcToday, 367) } }],
+    }).lean<ITask[]>(),
   ]);
   const candidateIds = [...new Set(tasks.map((t) => t.candidateId).filter((x): x is string => !!x))];
   const candidates = candidateIds.length

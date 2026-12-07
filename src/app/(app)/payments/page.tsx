@@ -12,6 +12,7 @@ import { PAYMENT_STATUSES, PAYMENT_STATUS_LABELS, PAYMENT_TYPES, PAYMENT_TYPE_LA
 import { COMMON_CURRENCIES } from "@/lib/payments/money";
 import { listPayments, paymentsDashboard, type PaymentFilters } from "@/lib/payments/queries";
 import { resolveFilteredCandidateIds, sanitizeDashboardFilters } from "@/lib/dashboard/filters";
+import { canOverridePaymentStatus } from "@/lib/payments/commands";
 import { PaymentTable } from "@/modules/payments/payment-table";
 import { RiaBanner } from "@/modules/payments/ria-banner";
 import { CandidatePicker } from "@/modules/payments/candidate-picker";
@@ -24,13 +25,15 @@ const VIEWS = [
   { key: "all", label: "Ledger" },
   { key: "attention", label: "Needs attention" },
   { key: "approvals", label: "Pending my approval" },
+  { key: "deleted", label: "Recently deleted" },
 ] as const;
 
 export default async function PaymentsPage({ searchParams }: { searchParams: Promise<SP> }) {
   const user = await requirePage("payments.view");
   const sp = await searchParams;
   const canApprove = can(user, "payments.approve");
-  const view = (VIEWS.find((v) => v.key === sp.view && (v.key !== "approvals" || canApprove))?.key ?? "all") as PaymentFilters["view"];
+  const canSeeDeleted = canOverridePaymentStatus(user);
+  const view = (VIEWS.find((v) => v.key === sp.view && (v.key !== "approvals" || canApprove) && (v.key !== "deleted" || canSeeDeleted))?.key ?? "all") as PaymentFilters["view"];
 
   // dashboard filters (owner / employer / authorization) arrive as query params from the dashboard tiles
   const df = sanitizeDashboardFilters(user, sp);
@@ -110,7 +113,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
       </div>
 
       <nav className="mb-4 flex gap-1 overflow-x-auto border-b" aria-label="Payment views">
-        {VIEWS.filter((v) => v.key !== "approvals" || canApprove).map((v) => (
+        {VIEWS.filter((v) => (v.key !== "approvals" || canApprove) && (v.key !== "deleted" || canSeeDeleted)).map((v) => (
           <Link
             key={v.key}
             href={keep({ view: v.key === "all" ? "" : v.key, page: "" })}
@@ -127,6 +130,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
       {view === "approvals" && (
         <p className="mb-3 text-sm text-muted-foreground">Payments you requested or created are never shown here — a different approver must decide them.</p>
       )}
+      {view === "deleted" && <p className="mb-3 text-sm text-muted-foreground">Deleted payments are kept here for 7 days and can be restored from their page. After that they are permanently purged (the audit log keeps a record of the deletion).</p>}
       {view === "attention" && <p className="mb-3 text-sm text-muted-foreground">Paid-but-unreconciled, failed, returned/reversed and beneficiary-mismatch payments stay here until resolved.</p>}
 
       <Card>

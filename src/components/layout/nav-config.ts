@@ -14,6 +14,7 @@ import {
   ClipboardCheck,
   Activity,
   Archive,
+  PlusCircle,
   type LucideIcon,
 } from "lucide-react";
 import type { Permission } from "@/lib/rbac/permissions";
@@ -48,6 +49,7 @@ export const NAV: NavGroup[] = [
       { href: "/payroll", label: "Payroll (Gusto)", icon: Wallet, anyOf: ["payroll.view"] },
       { href: "/emergency-payroll", label: "Emergency payroll", icon: Siren, anyOf: ["emergency.view"] },
       { href: "/payments", label: "Ria & wire payments", icon: Landmark, anyOf: ["payments.view"] },
+      { href: "/payments/add", label: "Add payment", icon: PlusCircle, anyOf: ["payments.prepare"] },
     ],
   },
   {

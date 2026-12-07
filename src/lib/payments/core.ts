@@ -10,12 +10,13 @@ import { cancelSystemTasks, upsertSystemTask } from "@/lib/tasks/core";
 import { getSetting } from "@/lib/settings";
 import { canTransitionPayment, PAYMENT_STATUS_LABELS, type PaymentStatus } from "./rules";
 import { PaymentConflictError, PaymentError, PaymentNotFoundError } from "./errors";
+import { onPaymentEvent } from "./reminders";
 
 /** Loads a payment only if the actor holds payments.view AND may see its candidate (record-level scope). */
-export async function loadPaymentFor(actor: SessionUser, id: string): Promise<IPayment> {
+export async function loadPaymentFor(actor: SessionUser, id: string, opts: { includeDeleted?: boolean } = {}): Promise<IPayment> {
   assertCan(actor, "payments.view");
   await connectDb();
-  const p = await Payment.findById(id).lean<IPayment>();
+  const p = await Payment.findById(id).setOptions({ includeDeleted: !!opts.includeDeleted }).lean<IPayment>();
   if (!p) throw new PaymentNotFoundError();
   const c = await loadCandidateFor(actor, p.candidateId);
   if (!c) throw new PaymentNotFoundError();
@@ -44,7 +45,10 @@ export interface NewEvent {
 
 export async function appendPaymentEvent(e: NewEvent) {
   await connectDb();
-  return PaymentEvent.create({ ...e, actorType: e.actorType ?? (e.actorId ? "user" : "system"), amountDeltaMinor: e.amountDeltaMinor ?? 0 });
+  const created = await PaymentEvent.create({ ...e, actorType: e.actorType ?? (e.actorId ? "user" : "system"), amountDeltaMinor: e.amountDeltaMinor ?? 0 });
+  // every status change (UI, API, provider webhook) passes through here: close the reminder task + raise the in-app notice (best-effort)
+  if (e.toStatus) await onPaymentEvent({ paymentId: e.paymentId, kind: e.kind, toStatus: e.toStatus, actorId: e.actorId });
+  return created;
 }
 
 /**
@@ -54,9 +58,9 @@ export async function appendPaymentEvent(e: NewEvent) {
 export async function casTransition(
   p: Pick<IPayment, "_id" | "status">,
   to: PaymentStatus,
-  update: { set?: Record<string, unknown>; inc?: Record<string, number>; extraFilter?: Record<string, unknown> } = {},
+  update: { set?: Record<string, unknown>; inc?: Record<string, number>; extraFilter?: Record<string, unknown>; /** admin status override: skip the state-machine check (the compare-and-set on the current status still applies) */ force?: boolean } = {},
 ): Promise<IPayment> {
-  if (!canTransitionPayment(p.status, to)) {
+  if (!update.force && !canTransitionPayment(p.status, to)) {
     throw new PaymentError(`A ${PAYMENT_STATUS_LABELS[p.status]} payment cannot move to ${PAYMENT_STATUS_LABELS[to]}.`, 409, "illegal_transition");
   }
   await connectDb();

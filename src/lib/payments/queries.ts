@@ -9,6 +9,7 @@ import { assertCan, can, candidateScopeFilter, type Actor } from "@/lib/rbac/can
 import { userNameMap } from "@/lib/users/directory";
 import { getSetting } from "@/lib/settings";
 import { PAYMENT_STATUSES, type PaymentStatus } from "./rules";
+import { canOverridePaymentStatus } from "./commands";
 import { settledTotalsMinor } from "./queries-pure";
 import { toPaymentView, type PaymentView } from "./view";
 import { loadPaymentFor } from "./core";
@@ -86,7 +87,7 @@ export interface PaymentFilters {
   to?: string;
   q?: string;
   /** all (default) | attention (paid-unreconciled, failed, reversed, mismatch-flagged) | approvals (pending MY approval) */
-  view?: "all" | "attention" | "approvals";
+  view?: "all" | "attention" | "approvals" | "deleted";
   page?: number;
   pageSize?: number;
 }
@@ -111,6 +112,7 @@ export async function buildPaymentFilter(actor: Actor, f: PaymentFilters): Promi
     const re = new RegExp(escapeRe(q), "i");
     and.push({ $or: [{ recipientName: re }, { providerReference: re }, { reason: re }, { invoiceRef: re }, { _id: q }] });
   }
+  if (f.view === "deleted") and.push({ deletedAt: { $ne: null } });
   if (f.view === "attention") and.push({ $or: [{ status: { $in: ["paid", "failed", "reversed"] } }, { beneficiaryMismatch: true }] });
   return and.length === 1 ? and[0] : { $and: and };
 }
@@ -120,7 +122,7 @@ async function hydrate(actor: Actor, rows: IPayment[]): Promise<PaymentView[]> {
   const candIds = [...new Set(rows.map((r) => r.candidateId))];
   const cands = candIds.length ? await Candidate.find({ _id: { $in: candIds } }).select("candidateCode legalName").lean<{ _id: string; candidateCode: string; legalName: string }[]>() : [];
   const candidates = Object.fromEntries(cands.map((c) => [c._id, { code: c.candidateCode, name: c.legalName }]));
-  const users = await userNameMap(rows.flatMap((r) => [r.createdBy, r.requestedBy, r.submittedBy, r.reconciledBy, ...(r.approvedBy ?? [])]));
+  const users = await userNameMap(rows.flatMap((r) => [r.createdBy, r.requestedBy, r.submittedBy, r.reconciledBy, r.deletedBy, ...(r.approvedBy ?? [])]));
   return rows.map((r) => toPaymentView(actor, r, { thresholdUsd, candidates, users }));
 }
 
@@ -145,9 +147,12 @@ export async function listPayments(actor: SessionUser, f: PaymentFilters = {}) {
     return { rows: await hydrate(actor, slice), total: actionable.length, page, pageSize };
   }
 
+  // "Recently deleted" is the only view that may see soft-deleted payments, and only for people allowed to restore them
+  const includeDeleted = f.view === "deleted";
+  if (includeDeleted && !canOverridePaymentStatus(actor)) return { rows: [], total: 0, page, pageSize };
   const [rows, total] = await Promise.all([
-    Payment.find(filter).sort({ createdAt: -1 }).skip((page - 1) * pageSize).limit(pageSize).lean<IPayment[]>(),
-    Payment.countDocuments(filter),
+    Payment.find(filter).setOptions({ includeDeleted }).sort({ createdAt: -1 }).skip((page - 1) * pageSize).limit(pageSize).lean<IPayment[]>(),
+    Payment.countDocuments(filter).setOptions({ includeDeleted }),
   ]);
   return { rows: await hydrate(actor, rows), total, page, pageSize };
 }
@@ -174,7 +179,8 @@ export interface PaymentDetail {
 }
 
 export async function getPaymentDetail(actor: SessionUser, id: string): Promise<PaymentDetail> {
-  const p = await loadPaymentFor(actor, id);
+  // a soft-deleted payment is still openable by people who may restore it (the page then offers only "Restore")
+  const p = await loadPaymentFor(actor, id, { includeDeleted: canOverridePaymentStatus(actor) });
   await connectDb();
   const [events, approvals, receipts, children, parentDoc] = await Promise.all([
     PaymentEvent.find({ paymentId: id }).sort({ createdAt: 1 }).lean<IPaymentEvent[]>(),
@@ -183,7 +189,7 @@ export async function getPaymentDetail(actor: SessionUser, id: string): Promise<
     Payment.find({ $or: [{ linkedPaymentId: id }, { retryOf: id }] }).sort({ createdAt: 1 }).lean<IPayment[]>(),
     p.linkedPaymentId || p.retryOf ? Payment.findById(p.linkedPaymentId ?? p.retryOf).lean<IPayment>() : Promise.resolve(null),
   ]);
-  const ids = [p.createdBy, p.requestedBy, p.submittedBy, p.reconciledBy, ...p.approvedBy, ...events.map((e) => e.actorId), ...approvals.map((a) => a.approverId), ...receipts.map((r) => r.uploadedBy)];
+  const ids = [p.deletedBy, p.createdBy, p.requestedBy, p.submittedBy, p.reconciledBy, ...p.approvedBy, ...events.map((e) => e.actorId), ...approvals.map((a) => a.approverId), ...receipts.map((r) => r.uploadedBy)];
   const users = await userNameMap(ids);
   const [view] = await hydrate(actor, [p]);
   const linked = await hydrate(actor, children);

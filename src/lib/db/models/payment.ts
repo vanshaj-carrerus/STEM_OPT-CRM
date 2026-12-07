@@ -74,7 +74,16 @@ export interface IPayment {
   linkedPaymentId?: string | null; // adjustment / remainder / correction points at the original
   retryOf?: string | null; // replacement for a failed/cancelled payment
 
+  /** Optional follow-up date (date-only) + custom "days before" schedule; drives a payment-reminder Task. Not a money field. */
+  reminderDate?: string | null;
+  reminderOffsets?: number[];
+
   requestKey?: string | null; // client Idempotency-Key (per creator)
+
+  /** Soft delete: hidden from every list/total, kept for DELETED_RETENTION_DAYS (restorable), then purged by the daily job. */
+  deletedAt?: Date | null;
+  deletedBy?: string | null;
+  deleteReason?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -137,7 +146,12 @@ const schema = makeSchema<IPayment>({
 
   linkedPaymentId: { type: String, default: null, index: true },
   retryOf: { type: String, default: null },
+  reminderDate: { type: String, default: null },
+  reminderOffsets: { type: [Number], default: [] },
   requestKey: { type: String, default: null },
+  deletedAt: { type: Date, default: null, index: true },
+  deletedBy: { type: String, default: null },
+  deleteReason: { type: String, default: null },
   amendmentCount: { type: Number, default: 0 },
   lastAmendedAt: { type: Date, default: null },
   lastAmendedBy: { type: String, default: null },
@@ -188,6 +202,21 @@ const forbid = function () {
 };
 
 for (const op of ["updateOne", "updateMany", "findOneAndUpdate"] as const) schema.pre(op as never, guardUpdate as never);
+
+/**
+ * Soft-deleted payments are invisible to every query/aggregation (lists, totals, dashboards, duplicate checks, workflow actions)
+ * unless the query opts in with `.setOptions({ includeDeleted: true })` (the "Recently deleted" view, restore and the purge job).
+ */
+const hideDeleted = function (this: unknown) {
+  const q = this as { getOptions(): { includeDeleted?: boolean }; where(f: Record<string, unknown>): unknown };
+  if (q.getOptions().includeDeleted) return;
+  q.where({ deletedAt: null });
+};
+for (const op of ["find", "findOne", "countDocuments", "findOneAndUpdate", "updateOne", "updateMany", "distinct"] as const) schema.pre(op as never, hideDeleted as never);
+schema.pre("aggregate", function () {
+  if ((this.options as { includeDeleted?: boolean }).includeDeleted) return;
+  this.pipeline().unshift({ $match: { deletedAt: null } });
+});
 for (const op of ["deleteOne", "deleteMany", "findOneAndDelete", "findOneAndReplace", "replaceOne"] as const) schema.pre(op as never, forbid as never);
 schema.pre("deleteOne", { document: true, query: false }, forbid as never);
 schema.pre("save", function () {

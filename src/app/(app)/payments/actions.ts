@@ -9,8 +9,9 @@ import { SeparationOfDutiesError } from "@/lib/sod";
 import { PaymentError } from "@/lib/payments/errors";
 import { MoneyError } from "@/lib/payments/money";
 import { linkedEventSchema, paymentInputSchema, reasonSchema, reconcileSchema, submissionSchema } from "@/lib/payments/schema";
-import { approvePayment, cancelPayment, createPayment, previewRisk, rejectPayment, submitForApproval, updateDraftPayment } from "@/lib/payments/service";
-import { flagBeneficiaryMismatch, markFailed, markPaid, markProcessing, recordLinkedEvent, recordSubmission, reconcilePayment, reversePayment } from "@/lib/payments/execution";
+import { approvePayment, cancelPayment, createPayment, previewRisk, rejectPayment, setPaymentReminder, submitForApproval, updateDraftPayment } from "@/lib/payments/service";
+import { deletePayment, restorePayment } from "@/lib/payments/deletion";
+import { flagBeneficiaryMismatch, markFailed, overridePaymentStatus, markPaid, markProcessing, recordLinkedEvent, recordSubmission, reconcilePayment, reversePayment } from "@/lib/payments/execution";
 import { mintReceiptDownload } from "@/lib/payments/receipts";
 import { amendPayment } from "@/lib/payments/amend";
 
@@ -130,6 +131,15 @@ export async function paymentCommandAction(_p: PaymentFormState, fd: FormData): 
       case "mismatch":
         await flagBeneficiaryMismatch(actor, id, reasonSchema.parse(str(fd, "reason")));
         break;
+      case "delete":
+        await deletePayment(actor, id, reasonSchema.parse(str(fd, "reason")));
+        break;
+      case "restore":
+        await restorePayment(actor, id, str(fd, "note") || undefined);
+        break;
+      case "override_status":
+        await overridePaymentStatus(actor, id, str(fd, "to") as never, reasonSchema.parse(str(fd, "reason")));
+        break;
       case "reconcile":
         await reconcilePayment(actor, id, reconcileSchema.parse({
           statementRef: str(fd, "statementRef"), settledAmount: str(fd, "settledAmount"), statementDate: str(fd, "statementDate"),
@@ -161,6 +171,22 @@ export async function amendPaymentAction(_p: PaymentFormState, fd: FormData): Pr
   revalidatePath(`/payments/${id}`);
   revalidatePath("/payments");
   return { saved: true, message: "Details corrected. The change and your reason are in the timeline." };
+}
+
+/* ------------------------- payment reminder (set / move / clear) ------------------------- */
+
+export async function setPaymentReminderAction(_p: PaymentFormState, fd: FormData): Promise<PaymentFormState> {
+  const id = str(fd, "id");
+  try {
+    const actor = await requireAction("payments.prepare");
+    const r = await setPaymentReminder(actor, id, { reminderDate: str(fd, "reminderDate") || null, reminderOffsets: str(fd, "reminderOffsets") || null });
+    revalidatePath(`/payments/${id}`);
+    revalidatePath("/payments");
+    revalidatePath("/calendar");
+    return { saved: true, message: r.reminderDate ? "Reminder saved." : "Reminder removed." };
+  } catch (e) {
+    return toState(e);
+  }
 }
 
 /* --------------------------------- evidence --------------------------------- */

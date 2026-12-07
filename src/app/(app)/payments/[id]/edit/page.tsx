@@ -46,6 +46,8 @@ export default async function EditPaymentPage({ params }: { params: Promise<{ id
           providerReference: p.providerReference ?? undefined,
           linkedPaymentId: p.linkedPaymentId ?? undefined,
           retryOf: p.retryOf ?? undefined,
+          reminderDate: p.reminderDate ?? undefined,
+          reminderOffsets: p.reminderOffsets ?? [],
         }}
       />
     </>

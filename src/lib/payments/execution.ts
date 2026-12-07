@@ -9,7 +9,9 @@ import { validateProviderReference } from "./destination";
 import { PaymentConflictError, PaymentError } from "./errors";
 import { validateLinkedEvent, type MoneyEventKind } from "./linked";
 import { formatMinor, parseAmountToMinor, parseSignedAmountToMinor, MoneyError } from "./money";
-import { requesterIds, isDuplicateKey } from "./service";
+import { requesterIds, isDuplicateKey, isPaymentAdmin } from "./service";
+import { PAYMENT_STATUSES, PAYMENT_STATUS_LABELS, type PaymentStatus } from "./rules";
+import { canOverridePaymentStatus } from "./commands";
 import { appendPaymentEvent, auditPayment, casTransition, clearExceptionTasks, loadPaymentFor, raiseExceptionTask } from "./core";
 
 const needReason = (reason: string, label = "A reason") => {
@@ -117,7 +119,7 @@ export async function recordLinkedEvent(actor: SessionUser, id: string, input: {
 
   if (input.kind === "correction") {
     if (!can(actor, "payments.reconcile")) throw new ForbiddenError("Corrections require a finance approver (payments.reconcile).");
-    assertReconciler(actor.id, p.requestedBy ?? p.createdBy, [...p.approvedBy, ...requesterIds(p)], p.highRisk);
+    if (!isPaymentAdmin(actor)) assertReconciler(actor.id, p.requestedBy ?? p.createdBy, [...p.approvedBy, ...requesterIds(p)], p.highRisk);
   } else if (!can(actor, "payments.submit") && !can(actor, "payments.reconcile")) throw new ForbiddenError();
 
   let inputMinor: number;
@@ -180,7 +182,7 @@ export async function reconcilePayment(
   if (p.status !== "paid") throw new PaymentError("Only a Paid payment can be reconciled.", 409, "illegal_transition");
 
   // high-risk: reconciler must differ from the requester, the creator and every approver
-  assertReconciler(actor.id, p.requestedBy ?? p.createdBy, [...p.approvedBy, ...requesterIds(p)], p.highRisk);
+  if (!isPaymentAdmin(actor)) assertReconciler(actor.id, p.requestedBy ?? p.createdBy, [...p.approvedBy, ...requesterIds(p)], p.highRisk);
 
   if (p.beneficiaryMismatch && (input.mismatchResolution ?? "").trim().length < 5) {
     throw new PaymentError("This payment has an unresolved beneficiary mismatch flag. Describe how it was resolved before reconciling.", 422, "validation", { mismatchResolution: "Required while flagged" });
@@ -212,5 +214,59 @@ export async function reconcilePayment(
   });
   await auditPayment(actor, "status_change", updated, `Reconciled against ${input.statementRef}`, { before: { status: "paid" }, after: { status: "reconciled", statementRef: input.statementRef } });
   await clearExceptionTasks(updated, ["reconcile", "mismatch"], "Payment reconciled");
+  return updated;
+}
+
+/* ------------------- Admin status override (any status → any status) ------------------- */
+
+const STAGE_RANK: Partial<Record<PaymentStatus, number>> = { draft: 0, awaiting_approval: 1, approved: 2, submitted: 3, processing: 3, paid: 4, reconciled: 5 };
+
+/**
+ * Super Admins and finance approvers can correct a payment's status in any direction (e.g. Reconciled → Paid, Paid → Approved,
+ * Cancelled → Draft). Fields belonging to stages AFTER the target are cleared and missing fields for stages up to the target are
+ * stamped, so the record stays consistent. A reason is mandatory, the timeline shows the change, and the audit log keeps it.
+ */
+export async function overridePaymentStatus(actor: SessionUser, id: string, to: PaymentStatus, reason: string) {
+  if (!canOverridePaymentStatus(actor)) throw new ForbiddenError("Only a Super Admin or finance approver can change a payment's status directly.");
+  needReason(reason, "A reason");
+  if (!(PAYMENT_STATUSES as readonly string[]).includes(to)) throw new PaymentError("Unknown status.", 422, "validation", { to: "Choose a status" });
+  const p = await loadPaymentFor(actor, id);
+  if (p.status === to) throw new PaymentError(`The payment is already ${PAYMENT_STATUS_LABELS[to]}.`, 409, "illegal_transition");
+
+  const now = new Date();
+  const rank = STAGE_RANK[to];
+  const set: Record<string, unknown> = {
+    failedAt: to === "failed" ? now : null,
+    cancelledAt: to === "cancelled" ? now : null,
+    reversedAt: to === "reversed" ? now : null,
+    exceptionReason: to === "failed" || to === "reversed" ? reason : null,
+  };
+  const inc: Record<string, number> = {};
+  if (rank !== undefined) {
+    // clear what belongs to later stages
+    if (rank < 1) Object.assign(set, { requestedBy: null, requestedAt: null });
+    if (rank < 2) Object.assign(set, { approvedBy: [], approvedAt: null });
+    if (rank < 3) Object.assign(set, { submittedBy: null, submittedAt: null });
+    if (rank < 4) Object.assign(set, { paidAt: null, paidVia: null });
+    if (rank < 5) Object.assign(set, { reconciledBy: null, reconciledAt: null, reconciliation: null });
+    // stamp what the target stage implies and the record is missing
+    if (to === "awaiting_approval") { set.requestedBy = p.requestedBy ?? actor.id; set.requestedAt = now; inc.approvalRound = 1; } // new round: earlier decisions don't carry over
+    if (rank >= 2 && !p.approvedBy.length) Object.assign(set, { approvedBy: [actor.id], approvedAt: now });
+    if (rank >= 3 && !p.submittedAt) Object.assign(set, { submittedBy: actor.id, submittedAt: now });
+    if (rank >= 4 && !p.paidAt) set.paidAt = now;
+    if (rank >= 5 && !p.reconciledAt) Object.assign(set, { reconciledBy: actor.id, reconciledAt: now });
+  }
+
+  const updated = await casTransition(p, to, { set, inc: Object.keys(inc).length ? inc : undefined, force: true });
+  await appendPaymentEvent({
+    paymentId: id, candidateId: p.candidateId, kind: "status_change", actorId: actor.id, fromStatus: p.status, toStatus: to,
+    reason: `Status changed by ${actor.role === "super_admin" ? "Super Admin" : "finance approver"}: ${reason}`, meta: { override: true },
+  });
+  await auditPayment(actor, "status_change", updated, `Status override: ${PAYMENT_STATUS_LABELS[p.status]} → ${PAYMENT_STATUS_LABELS[to]}`, { reason, before: { status: p.status }, after: { status: to } });
+  // follow-up tasks should match the new status
+  await clearExceptionTasks(updated, ["failed", "reversed", "reconcile"], `Status changed to ${PAYMENT_STATUS_LABELS[to]}`);
+  if (to === "paid") await raiseExceptionTask(updated, "reconcile", "Reconcile against the bank statement / provider report");
+  if (to === "failed") await raiseExceptionTask(updated, "failed", reason);
+  if (to === "reversed") await raiseExceptionTask(updated, "reversed", reason);
   return updated;
 }

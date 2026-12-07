@@ -11,6 +11,8 @@ import { PAYMENT_TYPES, PAYMENT_TYPE_LABELS } from "@/lib/payments/rules";
 import { COMMON_CURRENCIES, formatMinor } from "@/lib/payments/money";
 import { createPaymentAction, previewRiskAction, updatePaymentAction, type PaymentFormState } from "@/app/(app)/payments/actions";
 import { CandidatePicker } from "./candidate-picker";
+import { CandidateCombobox } from "./candidate-combobox";
+import { ReminderFields } from "./reminder-fields";
 
 export interface PaymentFormInitial {
   id?: string;
@@ -32,6 +34,8 @@ export interface PaymentFormInitial {
   providerReference?: string;
   linkedPaymentId?: string;
   retryOf?: string;
+  reminderDate?: string;
+  reminderOffsets?: number[];
 }
 
 interface Preview {
@@ -53,7 +57,18 @@ const toLocalInput = (iso?: string) => {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 };
 
-export function PaymentForm({ mode, initial = {}, lockCandidate = false }: { mode: "create" | "edit"; initial?: PaymentFormInitial; lockCandidate?: boolean }) {
+export function PaymentForm({
+  mode,
+  initial = {},
+  lockCandidate = false,
+  picker = "search",
+}: {
+  mode: "create" | "edit";
+  initial?: PaymentFormInitial;
+  lockCandidate?: boolean;
+  /** "search" = the original type-to-search picker (default); "combobox" = the searchable dropdown used on the Add payment page. */
+  picker?: "search" | "combobox";
+}) {
   const [state, action] = useActionState<PaymentFormState, FormData>(mode === "create" ? createPaymentAction : updatePaymentAction, {});
   const fe = state.fieldErrors ?? {};
   const formRef = useRef<HTMLFormElement>(null);
@@ -100,7 +115,11 @@ export function PaymentForm({ mode, initial = {}, lockCandidate = false }: { mod
         <CardHeader title="Payment" description="Creates a Draft. Nothing is sent from the CRM; the transfer is made in Ria's / the bank's approved channel after approval." />
         <CardBody className="grid gap-4 md:grid-cols-2">
           <Field label="Candidate" required error={fe.candidateId} className="md:col-span-2">
-            <CandidatePicker locked={lockCandidate || mode === "edit"} defaultCandidate={initial.candidateId ? { id: initial.candidateId, label: initial.candidateLabel ?? initial.candidateId } : undefined} onChange={() => schedulePreview()} />
+            {picker === "combobox" ? (
+              <CandidateCombobox locked={lockCandidate || mode === "edit"} invalid={!!fe.candidateId} defaultCandidate={initial.candidateId ? { id: initial.candidateId, label: initial.candidateLabel ?? initial.candidateId } : undefined} onChange={() => schedulePreview()} />
+            ) : (
+              <CandidatePicker locked={lockCandidate || mode === "edit"} defaultCandidate={initial.candidateId ? { id: initial.candidateId, label: initial.candidateLabel ?? initial.candidateId } : undefined} onChange={() => schedulePreview()} />
+            )}
           </Field>
           <Field label="Payment type" htmlFor="type" required error={fe.type}>
             <Select id="type" name="type" value={type} onChange={(e) => setType(e.target.value)}>
@@ -160,6 +179,13 @@ export function PaymentForm({ mode, initial = {}, lockCandidate = false }: { mod
           {preview?.ok && typeof preview.convertedAmountMinor === "number" && (
             <p className="text-sm text-muted-foreground md:col-span-3">Converted amount (computed): <span className="font-medium text-foreground">{formatMinor(preview.convertedAmountMinor, preview.convertedCurrency ?? "")}</span></p>
           )}
+        </CardBody>
+      </Card>
+
+      <Card>
+        <CardHeader title="Payment reminder (optional)" description="Set the date this payment should be done by. You get in-app + email reminders on the days you choose, and it shows on the compliance calendar until the payment is paid or cancelled." />
+        <CardBody>
+          <ReminderFields defaultDate={initial.reminderDate} defaultOffsets={initial.reminderOffsets} errors={fe} />
         </CardBody>
       </Card>
 

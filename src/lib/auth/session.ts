@@ -8,8 +8,8 @@ import type { Actor } from "@/lib/rbac/can";
 
 export const SESSION_COOKIE = "crm_session";
 const OTP_STAGE_MIN = 10;
-const ABSOLUTE_HOURS = 12;
-const IDLE_MIN = 30;
+const ABSOLUTE_HOURS = 24;
+const IDLE_MIN = 24 * 60; // idle window = full lifetime, so users stay signed in for 24 h
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 

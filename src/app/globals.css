@@ -157,3 +157,13 @@ body {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
+
+/* Loader animation: transparent background; in dark mode add a light outline so its black parts stay visible. */
+:root[data-theme="dark"] .loader-img {
+  filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .loader-img {
+    filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff);
+  }
+}

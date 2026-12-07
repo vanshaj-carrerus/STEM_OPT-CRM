@@ -3,6 +3,10 @@ import type { CommandSpec } from "./ui";
 import type { PaymentView } from "./view";
 import { evidenceRequirementText } from "./evidence";
 import { formatMinorPlain } from "./money";
+import { PAYMENT_STATUSES, PAYMENT_STATUS_LABELS } from "./rules";
+
+/** Who may move a payment from ANY status to ANY other (reason required, fully audited): Super Admins and finance approvers (payments.reconcile). */
+export const canOverridePaymentStatus = (actor: Actor) => actor.role === "super_admin" || can(actor, "payments.reconcile");
 
 /**
  * Which workflow actions to OFFER this viewer right now. This only shapes the UI — every service function re-checks
@@ -10,15 +14,21 @@ import { formatMinorPlain } from "./money";
  */
 export function availableCommands(actor: Actor, p: PaymentView, ctx: { decidedByMe: boolean }): CommandSpec[] {
   const out: CommandSpec[] = [];
-  const isRequester = p.createdBy === actor.id || p.requestedBy === actor.id;
+  if (p.deletedAt) {
+    // a deleted payment can only be restored (until the daily job purges it after 7 days)
+    if (canOverridePaymentStatus(actor)) out.push({ command: "restore", label: "Restore payment", variant: "primary", description: "Brings the payment back exactly as it was, with its history.", fields: [{ name: "note", label: "Note (optional)", kind: "text" }] });
+    return out;
+  }
+  const isAdmin = actor.role === "super_admin"; // Super Admin can run every stage themselves
+  const isRequester = !isAdmin && (p.createdBy === actor.id || p.requestedBy === actor.id);
   const reason = (label: string) => ({ name: "reason", label, kind: "textarea" as const, required: true, placeholder: "At least 5 characters" });
 
   if (p.status === "draft" && can(actor, "payments.prepare")) {
     out.push({ command: "submit_for_approval", label: "Send for approval", variant: "primary", description: "Locks the money fields. Approvers are assigned automatically; high-risk payments need two distinct approvers.", fields: [] });
   }
 
-  if (p.status === "awaiting_approval" && can(actor, "payments.approve") && !isRequester && !ctx.decidedByMe && !p.approvedBy.includes(actor.id)) {
-    out.push({ command: "approve", label: "Approve", variant: "primary", description: `Approval ${p.approvedBy.length + 1} of ${p.requiredApprovals}. You cannot approve a payment you created or requested.`, fields: [{ name: "note", label: "Note (optional)", kind: "text" }] });
+  if (p.status === "awaiting_approval" && can(actor, "payments.approve") && (isAdmin || (!isRequester && !ctx.decidedByMe && !p.approvedBy.includes(actor.id)))) {
+    out.push({ command: "approve", label: "Approve", variant: "primary", description: `Approval ${p.approvedBy.length + 1} of ${p.requiredApprovals}. You cannot approve a payment you created or requested (Super Admins can).`, fields: [{ name: "note", label: "Note (optional)", kind: "text" }] });
     out.push({ command: "reject", label: "Reject", variant: "danger", description: "Sends the payment back to Draft. A reason is required.", fields: [reason("Reason for rejection")] });
   }
 
@@ -71,6 +81,25 @@ export function availableCommands(actor: Actor, p: PaymentView, ctx: { decidedBy
   }
   if (p.status !== "cancelled" && p.status !== "draft" && (can(actor, "payments.submit") || can(actor, "payments.approve") || can(actor, "payments.reconcile")) && !p.beneficiaryMismatch) {
     out.push({ command: "mismatch", label: "Flag beneficiary mismatch", variant: "outline", fields: [reason("What does not match?")] });
+  }
+
+  if (canOverridePaymentStatus(actor)) {
+    out.push({
+      command: "override_status", label: "Change status…", variant: "outline",
+      description: "Move this payment to ANY status, forward or back (e.g. Reconciled → Paid). A reason is required; the change is recorded in the timeline and audit log.",
+      fields: [
+        { name: "to", label: "New status", kind: "select", required: true, options: PAYMENT_STATUSES.filter((s) => s !== p.status).map((s) => ({ value: s, label: PAYMENT_STATUS_LABELS[s] })) },
+        reason("Reason for the change"),
+      ],
+    });
+  }
+
+  if (canOverridePaymentStatus(actor)) {
+    out.push({
+      command: "delete", label: "Delete payment", variant: "danger",
+      description: "Removes the payment from every list and total. A record of the deletion is kept and the payment can be restored for 7 days; after that it is permanently purged.",
+      fields: [reason("Reason for deleting")],
+    });
   }
 
   const reconcilerBlocked = p.highRisk && (isRequester || p.approvedBy.includes(actor.id));

@@ -84,8 +84,18 @@ export function sanitizeOffsets(o: readonly number[] | undefined): number[] {
   return [...new Set(list)].sort((a, b) => b - a);
 }
 
-/** Per-task-type override: milestoneType, then kind, then the global offsets. */
+/** A task may carry its own schedule (payment reminders: "7, 3, 1 days before"); it wins over every global setting. */
+export function taskOwnOffsets(t: Pick<PlanTask, "meta">): number[] | null {
+  const own = t.meta?.reminderOffsets;
+  if (!Array.isArray(own)) return null;
+  const clean = sanitizeOffsets(own.filter((n): n is number => typeof n === "number"));
+  return clean.length ? clean : null;
+}
+
+/** Per-task override first, then per-task-type (milestoneType, kind), then the global offsets. */
 export function offsetsFor(t: Pick<PlanTask, "kind" | "meta">, global: readonly number[] | undefined, byType: Record<string, readonly number[]> = {}): number[] {
+  const own = taskOwnOffsets(t);
+  if (own) return own;
   const milestoneType = typeof t.meta?.milestoneType === "string" ? t.meta.milestoneType : undefined;
   const chosen = (milestoneType && byType[milestoneType]) || byType[t.kind] || global;
   return sanitizeOffsets(chosen);
@@ -96,8 +106,8 @@ export function isCandidateFacing(t: Pick<PlanTask, "kind" | "status" | "meta">)
   return t.kind === "document_request" || t.status === "waiting_candidate" || t.meta?.notifyCandidate === true;
 }
 
-export const taskLink = (t: { kind: string; candidateId: string | null }) =>
-  t.candidateId ? `/candidates/${t.candidateId}?tab=${t.kind === "monthly_review" ? "tracker" : "tasks"}` : "/calendar";
+export const taskLink = (t: { kind: string; candidateId: string | null; meta?: Record<string, unknown> }) =>
+  t.meta?.paymentReminder === true && typeof t.meta.paymentId === "string" ? `/payments/${t.meta.paymentId}` : t.candidateId ? `/candidates/${t.candidateId}?tab=${t.kind === "monthly_review" ? "tracker" : "tasks"}` : "/calendar";
 
 export interface Resolved {
   ownerId: string | null;

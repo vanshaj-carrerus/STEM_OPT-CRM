@@ -52,6 +52,10 @@ export interface PaymentView {
   createdAt: string;
   requestedAt: string | null;
   approvedAt: string | null;
+  /** Soft delete (null = not deleted). Deleted payments are restorable until purged. */
+  deletedAt?: string | null;
+  deletedByName?: string;
+  deleteReason?: string | null;
   submittedAt: string | null;
   paidAt: string | null;
   /** How many times descriptive details were corrected after approval (each one is in the timeline with a reason). */
@@ -65,6 +69,9 @@ export interface PaymentView {
   reconciliation: { statementRef: string; settledAmountMinor: number; statementDate: string | null; note: string | null } | null;
   linkedPaymentId: string | null;
   retryOf: string | null;
+  /** Payment follow-up date + custom "days before" schedule (drives the payment-reminder task). */
+  reminderDate?: string | null;
+  reminderOffsets?: number[];
 }
 
 export interface ViewContext {
@@ -136,6 +143,9 @@ export function toPaymentView(actor: Actor, p: IPayment, ctx: ViewContext): Paym
     createdAt: new Date(p.createdAt).toISOString(),
     requestedAt: iso(p.requestedAt),
     approvedAt: iso(p.approvedAt),
+    deletedAt: iso(p.deletedAt),
+    deletedByName: name(p.deletedBy),
+    deleteReason: p.deleteReason ?? null,
     submittedAt: iso(p.submittedAt),
     paidAt: iso(p.paidAt),
     amendmentCount: p.amendmentCount ?? 0,
@@ -148,6 +158,8 @@ export function toPaymentView(actor: Actor, p: IPayment, ctx: ViewContext): Paym
     reconciliation: p.reconciliation ? { statementRef: p.reconciliation.statementRef, settledAmountMinor: p.reconciliation.settledAmountMinor, statementDate: p.reconciliation.statementDate ?? null, note: p.reconciliation.note ?? null } : null,
     linkedPaymentId: p.linkedPaymentId ?? null,
     retryOf: p.retryOf ?? null,
+    reminderDate: p.reminderDate ?? null,
+    reminderOffsets: p.reminderOffsets ?? [],
   };
   // field-level security: the destination reference is stripped entirely for roles without payments.destination.view
   return stripRestricted(actor, view as unknown as Record<string, unknown>, PAYMENT_FIELD_RULES) as unknown as PaymentView;

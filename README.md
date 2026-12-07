@@ -38,7 +38,7 @@ Generate a secret: `node -e "console.log(require('crypto').randomBytes(48).toStr
 `npm run email:check` logs in to Gmail and tells you exactly what is wrong if it cannot (nothing is sent). `npm run email:check -- --send-to=you@example.com` also sends one test message. `npm run email:live-otp` sends one real sign-in code through the actual OTP code path to the sender's own mailbox.
 
 ### Sign-in flow
-Email + password → 6-digit code emailed to the user (10 min, 5 attempts) → session (12 h absolute / 30 min idle).
+Email + password → 6-digit code emailed to the user (10 min, 5 attempts) → session (kept for 24 h, so users are not asked to sign in again until it expires).
 Accounts lock for 15 minutes after 5 failed passwords; all attempts are rate-limited and audit-logged.
 
 ## Hosting on Vercel

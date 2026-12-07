@@ -7,12 +7,16 @@ import type { SessionUser } from "@/lib/auth/session";
 import { assertCan, can, ForbiddenError } from "@/lib/rbac/can";
 import { assertPaymentApprover } from "@/lib/sod";
 import { diff } from "@/lib/audit";
+import { isDateOnly } from "@/lib/compliance/dates";
 import { buildPaymentFields, readinessIssues, type PaymentInput } from "./schema";
 import { approvalProgress } from "./approvals";
 import { assessRisk, classifyRecipient } from "./risk";
 import { normalizeText } from "./destination";
 import { PROVIDER_FOR_TYPE } from "./evidence";
 import { PaymentConflictError, PaymentError } from "./errors";
+import { assertReminderDateAllowed, notifyReminderScheduled, syncPaymentReminder } from "./reminders";
+import { isReminderEditable, offsetsLabel, parseReminderOffsets, reminderDateError } from "./reminder-rules";
+import { todayFor } from "@/lib/immigration/calendar";
 import {
   appendPaymentEvent,
   auditPayment,
@@ -103,6 +107,7 @@ export async function createPayment(actor: SessionUser, input: PaymentInput, opt
   const candidate = await loadCandidateFor(actor, f.candidateId);
   if (!candidate) throw new PaymentError("Candidate not found", 404, "not_found");
   await assertLinkable(f.candidateId, [f.linkedPaymentId, f.retryOf]);
+  assertReminderDateAllowed(actor, f.reminderDate);
 
   const a = await classifyAndAssess(f);
   try {
@@ -124,6 +129,11 @@ export async function createPayment(actor: SessionUser, input: PaymentInput, opt
       meta: { highRisk: payment.highRisk, retryOf: payment.retryOf ?? undefined },
     });
     await auditPayment(actor, "create", payment, `Created ${payment.type} payment draft`, { after: paymentAuditShape(payment) });
+    if (payment.reminderDate) {
+      // follow-up task for the daily reminder job + a confirmation notice; best-effort, never blocks the ledger write
+      await syncPaymentReminder(payment, actor.id);
+      await notifyReminderScheduled(actor.id, payment);
+    }
     return { payment, replay: false };
   } catch (err) {
     if (opts.requestKey && isDuplicateKey(err, "requestKey")) {
@@ -147,6 +157,7 @@ export async function updateDraftPayment(actor: SessionUser, id: string, input: 
   const keepDestination = !input.recipientDestination && !can(actor, "payments.destination.view") ? before.recipientDestination ?? undefined : input.recipientDestination;
   const f = buildPaymentFields({ ...input, recipientDestination: keepDestination ?? undefined, candidateId: before.candidateId }); // the candidate can never be changed
   await assertLinkable(f.candidateId, [f.linkedPaymentId, f.retryOf]);
+  assertReminderDateAllowed(actor, f.reminderDate, before.reminderDate);
   const a = await classifyAndAssess(f, id);
   const set = persistable(f, a);
   let after: IPayment | null;
@@ -161,6 +172,45 @@ export async function updateDraftPayment(actor: SessionUser, id: string, input: 
   const d = diff(paymentAuditShape(before), paymentAuditShape(after));
   await appendPaymentEvent({ paymentId: id, candidateId: after.candidateId, kind: "edited", actorId: actor.id, reason: "Draft edited", meta: { fields: Object.keys(d.after).filter((k) => k !== "updatedAt") } });
   await auditPayment(actor, "update", after, "Edited draft payment", { before: d.before, after: d.after });
+  const reminderChanged = (before.reminderDate ?? null) !== (after.reminderDate ?? null) || JSON.stringify(before.reminderOffsets ?? []) !== JSON.stringify(after.reminderOffsets ?? []);
+  if (reminderChanged) {
+    await syncPaymentReminder(after, actor.id);
+    if (after.reminderDate) await notifyReminderScheduled(actor.id, after);
+  }
+  return after;
+}
+
+/* ------------------- reminder (set / move / clear while open) ------------------- */
+
+/** Set, move or clear the payment reminder on a payment that has not settled or been voided. Not a money field. */
+export async function setPaymentReminder(actor: SessionUser, id: string, input: { reminderDate?: string | null; reminderOffsets?: string | null }) {
+  assertCan(actor, "payments.prepare");
+  const before = await loadPaymentFor(actor, id);
+  if (!isReminderEditable(before.status)) throw new PaymentError("This payment is already settled or voided; a reminder can no longer be set.", 409, "frozen");
+
+  const date = input.reminderDate?.trim() || null;
+  let offsets: number[] = [];
+  if (date) {
+    if (!isDateOnly(date)) throw new PaymentError("Use a valid date (YYYY-MM-DD).", 422, "validation", { reminderDate: "Use a valid date (YYYY-MM-DD)" });
+    const past = date !== before.reminderDate ? reminderDateError(date, todayFor(actor)) : null;
+    if (past) throw new PaymentError(past, 422, "validation", { reminderDate: past });
+    const o = parseReminderOffsets(input.reminderOffsets);
+    if (!o.ok) throw new PaymentError(o.error, 422, "validation", { reminderOffsets: o.error });
+    offsets = o.offsets;
+  }
+
+  await connectDb();
+  // reminderDate / reminderOffsets are not money fields, so the schema guard allows this in every non-terminal status
+  const after = await Payment.findOneAndUpdate({ _id: id, status: before.status }, { $set: { reminderDate: date, reminderOffsets: offsets } }, { returnDocument: "after" }).lean<IPayment>();
+  if (!after) throw new PaymentConflictError();
+
+  await syncPaymentReminder(after, actor.id);
+  if (date) await notifyReminderScheduled(actor.id, after);
+  await appendPaymentEvent({ paymentId: id, candidateId: after.candidateId, kind: "note", actorId: actor.id, reason: date ? `Payment reminder set for ${date} (${offsetsLabel(offsets)})` : "Payment reminder removed" });
+  await auditPayment(actor, "update", after, date ? `Set payment reminder for ${date} (${offsetsLabel(offsets)})` : "Removed payment reminder", {
+    before: { reminderDate: before.reminderDate ?? null, reminderOffsets: before.reminderOffsets ?? [] },
+    after: { reminderDate: date, reminderOffsets: offsets },
+  });
   return after;
 }
 
@@ -221,6 +271,9 @@ export async function submitForApproval(actor: SessionUser, id: string) {
 /* -------------------------------- approve -------------------------------- */
 
 /** People who may never approve/reconcile this payment: whoever created or requested it. */
+/** Super Admins may drive a payment through every stage on their own (approve, reject, submit, reconcile) — separation-of-duties limits do not apply to them. */
+export const isPaymentAdmin = (actor: { role: string }) => actor.role === "super_admin";
+
 export const requesterIds = (p: Pick<IPayment, "createdBy" | "requestedBy">) => [...new Set([p.createdBy, p.requestedBy].filter(Boolean) as string[])];
 
 export async function approvePayment(actor: SessionUser, id: string, note?: string) {
@@ -232,8 +285,9 @@ export async function approvePayment(actor: SessionUser, id: string, note?: stri
   const decisions = await PaymentApproval.find({ paymentId: id, round }).lean<IPaymentApproval[]>();
   const priorApprovers = decisions.filter((d) => d.decision === "approve").map((d) => d.approverId);
   // SoD: the requester can never approve; a second approval must come from a different user
-  for (const r of requesterIds(p)) assertPaymentApprover(actor.id, r, priorApprovers);
-  if (decisions.some((d) => d.approverId === actor.id)) throw new PaymentError("You have already recorded a decision on this payment.", 409, "duplicate_decision");
+  const admin = isPaymentAdmin(actor);
+  if (!admin) for (const r of requesterIds(p)) assertPaymentApprover(actor.id, r, priorApprovers);
+  if (!admin && decisions.some((d) => d.approverId === actor.id)) throw new PaymentError("You have already recorded a decision on this payment.", 409, "duplicate_decision");
 
   // risk can only escalate between request and approval (e.g. the recipient was used by another payment meanwhile)
   const rebuilt = {
@@ -256,7 +310,11 @@ export async function approvePayment(actor: SessionUser, id: string, note?: stri
   }
 
   const all = await PaymentApproval.find({ paymentId: id, round }).sort({ createdAt: 1 }).lean<IPaymentApproval[]>();
-  const progress = approvalProgress({ required, excludedIds: requesterIds(p), approvals: all });
+  const base = approvalProgress({ required, excludedIds: requesterIds(p), approvals: all });
+  // a Super Admin's single approval is final (counts as every required approval), even on their own payment
+  const progress = admin
+    ? { ...base, approvedIds: [...new Set([...base.approvedIds, actor.id])], count: Math.max(required, base.count), remaining: 0, satisfied: true }
+    : base;
   await appendPaymentEvent({
     paymentId: id, candidateId: p.candidateId, kind: "approved", actorId: actor.id,
     reason: note, meta: { round, count: progress.count, required, highRisk },
@@ -271,7 +329,7 @@ export async function approvePayment(actor: SessionUser, id: string, note?: stri
       set: { approvedBy: progress.approvedIds, approvedAt: new Date() },
       extraFilter: { approvalRound: round },
     });
-    await appendPaymentEvent({ paymentId: id, candidateId: p.candidateId, kind: "status_change", actorId: actor.id, fromStatus: "awaiting_approval", toStatus: "approved", reason: `Approved by ${progress.count} approver(s)`, meta: { approvers: progress.approvedIds } });
+    await appendPaymentEvent({ paymentId: id, candidateId: p.candidateId, kind: "status_change", actorId: actor.id, fromStatus: "awaiting_approval", toStatus: "approved", reason: admin ? "Approved by Super Admin" : `Approved by ${progress.count} approver(s)`, meta: { approvers: progress.approvedIds } });
     await auditPayment(actor, "status_change", approved, "Payment approved", { before: { status: "awaiting_approval" }, after: { status: "approved", approvedBy: progress.approvedIds } });
     return { payment: approved, progress, finalized: true };
   } catch (err) {
@@ -290,7 +348,7 @@ export async function rejectPayment(actor: SessionUser, id: string, reason: stri
   if (reason.trim().length < 5) throw new PaymentError("A rejection reason is required.", 422, "validation", { reason: "Enter a reason" });
   const p = await loadPaymentFor(actor, id);
   if (p.status !== "awaiting_approval") throw new PaymentError("This payment is not awaiting approval.", 409, "illegal_transition");
-  for (const r of requesterIds(p)) assertPaymentApprover(actor.id, r); // requester can't decide on their own request
+  if (!isPaymentAdmin(actor)) for (const r of requesterIds(p)) assertPaymentApprover(actor.id, r); // requester can't decide on their own request (Super Admin excepted)
 
   try {
     await PaymentApproval.create({ paymentId: id, round: p.approvalRound, requestedBy: p.requestedBy ?? p.createdBy, approverId: actor.id, decision: "reject", reason });

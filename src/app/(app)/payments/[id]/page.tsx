@@ -21,6 +21,9 @@ import { AmendPaymentButton } from "@/modules/payments/amend-payment";
 import { CommandMenu } from "@/modules/payments/command-menu";
 import { ReceiptDownloadButton, ReceiptUploadForm } from "@/modules/payments/receipt-controls";
 import { RiaBanner } from "@/modules/payments/ria-banner";
+import { PaymentReminderButton } from "@/modules/payments/payment-reminder";
+import { isReminderEditable, offsetsLabel } from "@/lib/payments/reminder-rules";
+import { formatDate } from "@/lib/compliance/dates";
 
 export const metadata: Metadata = { title: "Payment" };
 
@@ -44,10 +47,11 @@ export default async function PaymentDetailPage({ params }: { params: Promise<{ 
     throw e;
   }
   const p = d.payment;
+  const isDeleted = !!p.deletedAt;
 
   const decidedByMe = d.approvals.some((a) => a.approverId === user.id && a.round === p.approvalRound);
   const commands = availableCommands(user, p, { decidedByMe });
-  const canEvidence = (can(user, "payments.prepare") || can(user, "payments.submit") || can(user, "payments.reconcile")) && p.status !== "cancelled";
+  const canEvidence = !isDeleted && (can(user, "payments.prepare") || can(user, "payments.submit") || can(user, "payments.reconcile")) && p.status !== "cancelled";
   const wire = p.type === "domestic_wire" || p.type === "international_wire";
   const roundApprovals = d.approvals.filter((a) => a.round === p.approvalRound);
 
@@ -72,22 +76,22 @@ export default async function PaymentDetailPage({ params }: { params: Promise<{ 
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {p.status === "draft" && can(user, "payments.prepare") && (
+          {!isDeleted && p.status === "draft" && can(user, "payments.prepare") && (
             <Button asChild variant="outline">
               <Link href={`/payments/${p.id}/edit`}>
                 <Pencil className="h-4 w-4" /> Edit draft
               </Link>
             </Button>
           )}
-          {p.status !== "draft" && p.status !== "cancelled" && (can(user, "payments.prepare") || can(user, "payments.submit") || can(user, "payments.reconcile")) && (
+          {!isDeleted && p.status !== "draft" && p.status !== "cancelled" && (can(user, "payments.prepare") || can(user, "payments.submit") || can(user, "payments.reconcile")) && (
             <AmendPaymentButton payment={{ id: p.id, providerReference: p.providerReference, paidAt: p.paidAt, reason: p.reason, invoiceRef: p.invoiceRef, payPeriodStart: p.payPeriodStart, payPeriodEnd: p.payPeriodEnd }} />
           )}
-          {(p.status === "failed" || p.status === "cancelled") && can(user, "payments.prepare") && (
+          {!isDeleted && (p.status === "failed" || p.status === "cancelled") && can(user, "payments.prepare") && (
             <Button asChild variant="outline">
               <Link href={`/payments/new?retry=${p.id}`}>Create replacement payment</Link>
             </Button>
           )}
-          {(p.status === "paid" || p.status === "reconciled") && p.adjustmentMinor < 0 && can(user, "payments.prepare") && (
+          {!isDeleted && (p.status === "paid" || p.status === "reconciled") && p.adjustmentMinor < 0 && can(user, "payments.prepare") && (
             <Button asChild variant="outline">
               <Link href={`/payments/new?linked=${p.id}`}>Create linked payment</Link>
             </Button>
@@ -96,7 +100,15 @@ export default async function PaymentDetailPage({ params }: { params: Promise<{ 
       </div>
       <RiaBanner />
 
-      {p.flags.length > 0 && (
+      {isDeleted && (
+        <div role="alert" className="mb-5 rounded-md border border-danger/40 bg-danger-bg px-4 py-3 text-sm text-danger">
+          <p className="font-medium">This payment was deleted{p.deletedByName ? ` by ${p.deletedByName}` : ""} on {fmtDateTime(p.deletedAt)}.</p>
+          {p.deleteReason && <p className="mt-1 text-xs">Reason: {p.deleteReason}</p>}
+          <p className="mt-1 text-xs">It is hidden from all lists and totals. It can be restored for 7 days after deletion, then it is permanently purged.</p>
+        </div>
+      )}
+
+      {!isDeleted && p.flags.length > 0 && (
         <div role="alert" className="mb-5 rounded-md border border-warning/40 bg-warning-bg px-4 py-3 text-sm text-warning">
           <p className="flex items-center gap-2 font-medium">
             <AlertTriangle className="h-4 w-4" /> Human review required
@@ -155,6 +167,15 @@ export default async function PaymentDetailPage({ params }: { params: Promise<{ 
                 )}
               </Row>
               <Row label="Invoice ref">{p.invoiceRef}</Row>
+              <Row label="Payment reminder">
+                <span className="flex flex-wrap items-center gap-2">
+                  <span>
+                    {p.reminderDate ? formatDate(p.reminderDate) : "None set"}
+                    {p.reminderDate && <span className="block text-xs text-muted-foreground">{offsetsLabel(p.reminderOffsets ?? [])}</span>}
+                  </span>
+                  {can(user, "payments.prepare") && isReminderEditable(p.status) && <PaymentReminderButton paymentId={p.id} reminderDate={p.reminderDate ?? null} reminderOffsets={p.reminderOffsets ?? []} />}
+                </span>
+              </Row>
               <Row label="Recipient">{p.recipientName}</Row>
               {"recipientDestination" in p && <Row label="Masked destination">{p.recipientDestination}</Row>}
               <Row label="Provider reference">{p.providerReference ? `${p.providerName}: ${p.providerReference}` : null}</Row>
